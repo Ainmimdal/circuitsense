@@ -4,6 +4,7 @@ import { LED_COLOR_PROFILES } from '../core/led-resistor.js';
 import { ConnectivityResolver, UnionFind } from '../physical/connectivity.js';
 import { componentPinRef, connectionRefKey } from '../physical/model.js';
 import { solveDc } from './dc-solver.js';
+import { SIMULATED_BOARDS } from './simulated-boards.js';
 import { createI2cDevice } from './i2c-devices.js';
 import { createPinDevice, shaftAngle } from './pin-devices.js';
 import { createSpiDevice } from './spi-devices.js';
@@ -17,7 +18,6 @@ import { createSpiDevice } from './spi-devices.js';
 // charge and discharge between calls to evaluate(), one time step per call.
 // Screens and other I2C parts listen to the bytes the program sends them.
 
-const SIMULATED_BOARDS = ['arduino-uno', 'arduino-nano'];
 const SUPPLY_VOLTS = 5;
 const PULLUP_OHMS = 35_000;
 const DIAL_OHMS = 10_000;

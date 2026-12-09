@@ -8,6 +8,7 @@ import {
   groupLibraryComponentFamilies,
 } from '../core/component-library-view.js';
 import { faIcon } from '../utils/fa-icons.js';
+import { SIMULATED_BOARDS } from '../simulation/simulated-boards.js';
 import './part-preview.js';
 
 const DISPLAY_CATEGORIES = Object.freeze([
@@ -459,7 +460,8 @@ class ComponentSidebar extends LitElement {
     // How the part connects is what a beginner needs here; importer variant codes are not.
     const detail = metadata.mounting === 'breadboard' ? 'Plugs into breadboard' :
       metadata.mounting === 'surface' ? 'Build on this' :
-        component.isControllerBoard || component.category === 'board' ? 'Runs your code' : 'Connect with wires';
+        SIMULATED_BOARDS.includes(component.id) ? 'Runs your code' :
+          component.isControllerBoard || component.category === 'board' ? 'Wiring only for now' : 'Connect with wires';
     return html`
       <div class="component-card" style="--category-accent:${category.accent}"
         draggable="true" tabindex="0"
