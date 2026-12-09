@@ -34,4 +34,8 @@ jobs:
             -d '{"board":"nano_rp2040","sketch":"#include <Servo.h>\nServo arm;\nvoid setup() { arm.attach(D9); pinMode(D13, OUTPUT); }\nvoid loop() { digitalWrite(D13, !digitalRead(D13)); delay(500); }\n"}')
           echo "$rp" | head -c 200
           echo "$rp" | grep -q '"hex":":020000041000'
+          tiny=$(curl -sf -X POST localhost:8787/compile -H 'Content-Type: application/json' \
+            -d '{"board":"franzininho","sketch":"#include <Servo_ATTinyCore.h>\nServo arm;\nvoid setup() { arm.attach(4); Serial.begin(9600); }\nvoid loop() { arm.write(analogRead(A1) / 6); Serial.println(millis()); delay(20); }\n"}')
+          echo "$tiny" | head -c 200
+          echo "$tiny" | grep -q '"hex":":10'
           docker stop compile

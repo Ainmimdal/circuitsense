@@ -1,4 +1,4 @@
-# Elera compile server: Node plus arduino-cli with the Uno toolchain baked in.
+# Elera compile server: Node plus arduino-cli with the Uno, Mega, RP2040 and ATtiny85 toolchains baked in.
 FROM node:22-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
@@ -10,11 +10,13 @@ RUN curl -fsSL "https://downloads.arduino.cc/arduino-cli/arduino-cli_${ARDUINO_C
     | tar -xz -C /usr/local/bin arduino-cli
 
 USER node
-# The Arduino Nano RP2040 Connect builds with the arduino-pico core (rp2040:rp2040).
+# The Arduino Nano RP2040 Connect builds with the arduino-pico core (rp2040:rp2040),
+# the Franzininho (ATtiny85) with ATTinyCore.
 RUN arduino-cli config init \
     && arduino-cli config add board_manager.additional_urls https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json \
+    && arduino-cli config add board_manager.additional_urls http://drazzy.com/package_drazzy.com_index.json \
     && arduino-cli core update-index \
-    && arduino-cli core install arduino:avr@1.8.6 rp2040:rp2040@6.5.0 \
+    && arduino-cli core install arduino:avr@1.8.6 rp2040:rp2040@6.5.0 ATTinyCore:avr@1.5.2 \
     && arduino-cli lib install Servo "LiquidCrystal I2C" "Adafruit SSD1306" RTClib "Adafruit MPU6050" "Adafruit NeoPixel" "Adafruit ILI9341" SD "DHT sensor library" IRremote "HX711 Arduino Library" Stepper
 
 WORKDIR /app

@@ -19,7 +19,7 @@ The site itself stays static. The only thing that needs a server is turning *edi
 
 ## What is simulated
 
-Arduino Uno, Nano and Mega (ATmega328P and ATmega2560 on avr8js; `src/simulation/chips.js`) and the Arduino Nano RP2040 Connect (rp2040js; `src/simulation/rp2040-runner.js`, built with the arduino-pico core, so its pins are D2 ... D13 in code). ESP32 boards are not simulated yet. LED, RGB LED, resistor, push button, slide switch, potentiometer, slide potentiometer, buzzer (with sound), servo, photoresistor module, NTC module and the Serial Monitor. PWM (`analogWrite`), `tone()`, `analogRead`, `INPUT_PULLUP` and the Servo library work because the real compiled program runs.
+Arduino Uno, Nano and Mega (ATmega328P and ATmega2560 on avr8js; `src/simulation/chips.js`) and the Arduino Nano RP2040 Connect (rp2040js; `src/simulation/rp2040-runner.js`, built with the arduino-pico core, so its pins are D2 ... D13 in code) and the Franzininho (ATtiny85 on avr8js, built with ATTinyCore 1.5.2 at 16 MHz; pins 0 ... 5 in code, `A0` ... `A3` for `analogRead`, Serial in software on PB0). ESP32 boards are not simulated yet. LED, RGB LED, resistor, push button, slide switch, potentiometer, slide potentiometer, buzzer (with sound), servo, photoresistor module, NTC module and the Serial Monitor. PWM (`analogWrite`), `tone()`, `analogRead`, `INPUT_PULLUP` and the Servo library work because the real compiled program runs.
 
 Voltages and LED currents come from a small DC solver (`src/simulation/dc-solver.js`, nodal analysis with LEDs as diodes), so resistor values change brightness, dividers read correctly on analog pins and too many LEDs in series stay dark. Capacitors charge and discharge one time step per frame. Limits: Arduino pins are ideal sources with no current limit, and buzzers and servos draw no current. A PWM pin that reaches a capacitor is held at its average voltage, so an RC filter settles at the duty cycle.
 
@@ -35,7 +35,7 @@ To make a new part react, add a `simulation` entry to its definition in `src/com
 
 `server/compile-server/server.mjs` is one Node file with no dependencies. It shells out to `arduino-cli`.
 
-- `POST /compile` with `{"sketch": "...", "board": "uno"}` (`board` is `uno`, the default, `mega` or `nano_rp2040`; an RP2040 program comes back as Intel HEX of its flash at 0x10000000) returns `{"hex": "..."}`, or `{"errors": "..."}` with the compiler output when the code has mistakes.
+- `POST /compile` with `{"sketch": "...", "board": "uno"}` (`board` is `uno`, the default, `mega`, `nano_rp2040` or `franzininho`; an RP2040 program comes back as Intel HEX of its flash at 0x10000000) returns `{"hex": "..."}`, or `{"errors": "..."}` with the compiler output when the code has mistakes.
 - `GET /health` returns `{"ok": true}`. The code panel calls it when it opens so a sleeping server starts waking up before the student presses Run.
 - Limits: 64 KB per sketch, one compile at a time, 20 requests a minute per address, 60 s per compile, the last 200 results cached in memory.
 - `ALLOWED_ORIGINS`: comma-separated sites allowed to call it (for example `https://circuitsense.example.workers.dev`). Default `*`.

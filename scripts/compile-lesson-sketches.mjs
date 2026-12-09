@@ -18,11 +18,12 @@ if (!server) {
 
 // Uno builds also serve the Nano; the Mega gets its own so a swapped board still runs instantly.
 const prebuilt = [];
-// Lesson code numbers its pins the Uno way, which means other pins on the RP2040, so that board
-// gets only its own starter code.
+// Lesson code numbers its pins the Uno way, which means other pins on the RP2040 and pins the
+// Franzininho does not have, so those boards get only their own starter code.
 const builds = [
     ...['uno', 'mega'].flatMap(board => [DEFAULT_SKETCH, ...listLessons().map(lesson => lesson.code)].map(code => [board, code])),
     ['nano_rp2040', starterSketch('nano_rp2040')],
+    ['franzininho', starterSketch('franzininho')],
 ];
 for (const [board, code] of builds) {
     const response = await fetch(`${server}/compile`, {

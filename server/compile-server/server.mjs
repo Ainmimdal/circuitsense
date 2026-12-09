@@ -16,6 +16,8 @@ const BOARDS = {
     uno: 'arduino:avr:uno',
     mega: 'arduino:avr:mega:cpu=atmega2560',
     nano_rp2040: 'rp2040:rp2040:arduino_nano_connect',
+    // Franzininho: an ATtiny85 at 16 MHz, built with ATTinyCore (no bootloader, as the simulator starts at address 0).
+    franzininho: 'ATTinyCore:avr:attinyx5:chip=85,clock=16pll',
 };
 
 // Flash image (at 0x10000000 on the RP2040) to Intel HEX, so every board's program travels the same way.

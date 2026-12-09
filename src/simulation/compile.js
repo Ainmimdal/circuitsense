@@ -21,12 +21,15 @@ void loop() {
 // The Nano RP2040 Connect names its pins D2 ... D13; a bare 13 would be another pin of its chip.
 const RP2040_STARTER = DEFAULT_SKETCH.replace('const int LED_PIN = 13;', 'const int LED_PIN = D13;');
 
-/** Starter code for a board's compile target ('uno', 'mega' or 'nano_rp2040'). */
-export const starterSketch = board => (board === 'nano_rp2040' ? RP2040_STARTER : DEFAULT_SKETCH);
+// The Franzininho's own LED is on PB1, which its code calls pin 1.
+const FRANZININHO_STARTER = DEFAULT_SKETCH.replace('const int LED_PIN = 13;', 'const int LED_PIN = 1; // PB1');
+
+/** Starter code for a board's compile target ('uno', 'mega', 'nano_rp2040' or 'franzininho'). */
+export const starterSketch = board => ({ nano_rp2040: RP2040_STARTER, franzininho: FRANZININHO_STARTER })[board] || DEFAULT_SKETCH;
 
 const normalise = code => String(code).replace(/\r\n/g, '\n').trim();
 
-/** The ready-made program for `code` on `board` ('uno', 'mega' or 'nano_rp2040'), or null. Entries without a board are Uno builds. */
+/** The ready-made program for `code` on `board` ('uno', 'mega', 'nano_rp2040' or 'franzininho'), or null. Entries without a board are Uno builds. */
 export function prebuiltHex(code, board = 'uno') {
     return prebuilt.find(item => (item.board || 'uno') === board && normalise(item.code) === normalise(code))?.hex || null;
 }

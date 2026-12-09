@@ -219,7 +219,9 @@ class CodePanel extends LitElement {
         this._serialBuffer = '';
         this._serial = '';
         try {
-            const runner = await createRunner(circuit.chip, result.hex, { onSerial: text => { this._serialBuffer += text.replace(/\r/g, ''); } });
+            // Boards without a serial port (Franzininho) send Serial in software, at the speed the code asks for.
+            const serialBaud = Number(/\bSerial\.begin\s*\(\s*(\d+)/.exec(this._code)?.[1]) || 9600;
+            const runner = await createRunner(circuit.chip, result.hex, { serialBaud, onSerial: text => { this._serialBuffer += text.replace(/\r/g, ''); } });
             if (this._status !== 'building') return;
             this._runner = runner;
         } catch (error) {

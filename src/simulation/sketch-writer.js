@@ -15,8 +15,8 @@ import { boardProfile, isSimulatedPin, SIMULATED_BOARDS } from './simulated-boar
 
 const BUTTON_LEGS = { pushbutton: ['1.l', '2.l', '1.r', '2.r'], 'pushbutton-6mm': ['1.l', '2.l', '1.r', '2.r'], 'slide-switch': ['2', '1', '3'] };
 
-// Each recipe gets the part's wiring as `pin(partPin)` (an Arduino pin name or
-// null) and a unique NAME, and returns the lines it adds. `level` is an
+// Each recipe gets the part's wiring as `pin(partPin)` (the pin's name in code
+// or null), `analogPin(partPin)` (its A name when it can read a level) and a unique NAME, and returns the lines it adds. `level` is an
 // expression from 0.0 to 1.0 for sensors; `drive(level)` gives the lines that
 // make an output follow a level.
 const RECIPES = {
@@ -36,8 +36,8 @@ const RECIPES = {
         setup: [`pinMode(${NAME}, OUTPUT);`],
         drive: level => [`if (${level} > 0.5) tone(${NAME}, 440); else noTone(${NAME});`],
     },
-    servo: ({ pin, name }) => pin('PWM') && {
-        includes: ['Servo.h'],
+    servo: ({ pin, name, servoHeader }) => pin('PWM') && {
+        includes: [servoHeader],
         globals: [`Servo ${name};`],
         setup: [`${name}.attach(${pin('PWM')});`],
         drive: level => [`${name}.write(${level} * 180);`],
@@ -57,15 +57,15 @@ const RECIPES = {
         setup: [`pinMode(${NAME}, INPUT);`],
         level: `(digitalRead(${NAME}) == ${simulation.activeLow ? 'LOW' : 'HIGH'} ? 1.0 : 0.0)`,
     },
-    dial: ({ pin, NAME, simulation }) => {
+    dial: ({ pin, analogPin, NAME, simulation }) => {
         const analog = pin(simulation.output), digital = simulation.digitalOutput && pin(simulation.digitalOutput);
-        if (/^A\d$/.test(analog || '')) return { globals: [`const int ${NAME} = ${analog};`], level: `(analogRead(${NAME}) / 1023.0)` };
+        if (analogPin(simulation.output)) return { globals: [`const int ${NAME} = ${analogPin(simulation.output)};`], level: `(analogRead(${NAME}) / 1023.0)` };
         return (analog || digital) && {
             globals: [`const int ${NAME} = ${analog || digital};`], setup: [`pinMode(${NAME}, INPUT);`], level: `(digitalRead(${NAME}) == HIGH ? 1.0 : 0.0)`,
         };
     },
-    'light-resistor': ({ pin, NAME, simulation }) => {
-        const wired = simulation.pins.map(pin).find(name => /^A\d$/.test(name || ''));
+    'light-resistor': ({ analogPin, NAME, simulation }) => {
+        const wired = simulation.pins.map(analogPin).find(Boolean);
         return wired && { globals: [`const int ${NAME} = ${wired};`], level: `(analogRead(${NAME}) / 1023.0)` };
     },
     distance: ({ pin, ID, name, simulation }) => pin(simulation.trigger) && pin(simulation.echo) && {
@@ -125,6 +125,14 @@ export function writeSketch(project) {
     // The board pin on this net, or on the far side of one resistor.
     const boardPin = id => boardNet.get(id) ?? resistors.flatMap(([a, b]) => (a === id ? [b] : b === id ? [a] : [])).map(other => boardNet.get(other)).find(Boolean);
     const isIo = name => Boolean(name) && isSimulatedPin(profile, name);
+    // The Franzininho's board says PB2 where its code says 2, and reads levels as A1.
+    const codeName = name => profile.codePins?.[name] ?? name;
+    const analogName = name => {
+        if (!isIo(name)) return null;
+        if (profile.analogPins && typeof profile.analogPins === 'object') return profile.analogPins[name] || null;
+        return /^A\d+$/.test(name) ? name : null;
+    };
+    const usedPins = new Set();
 
     const used = new Map(), parts = [], skipped = [];
     for (const component of project.components) {
@@ -140,12 +148,14 @@ export function writeSketch(project) {
             used.set(base, count);
             const name = count > 1 ? `${base}${count}` : base;
             const ID = name.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase();
-            const pin = pinId => { const found = boardPin(net(component.id, pinId)); return isIo(found) ? found : null; };
+            const wiredTo = pinId => { const found = boardPin(net(component.id, pinId)); if (isIo(found)) usedPins.add(found); return found; };
+            const pin = pinId => { const found = wiredTo(pinId); return isIo(found) ? codeName(found) : null; };
+            const analogPin = pinId => analogName(wiredTo(pinId));
             const made = kind && RECIPES[kind]({
-                pin, name, ID, NAME: `${ID}_PIN`, pwm: profile.pwm,
+                pin, analogPin, name, ID, NAME: `${ID}_PIN`, pwm: profile.pwm, servoHeader: profile.servoHeader || 'Servo.h',
                 simulation, legs: BUTTON_LEGS[definition.id],
                 grounded: pinId => /^GND/.test(boardNet.get(net(component.id, pinId)) || ''),
-                onBus: simulation.sda && boardPin(net(component.id, simulation.sda)) === profile.sda && boardPin(net(component.id, simulation.scl)) === profile.scl,
+                onBus: Boolean(profile.sda) && simulation.sda && boardPin(net(component.id, simulation.sda)) === profile.sda && boardPin(net(component.id, simulation.scl)) === profile.scl,
             });
             if (made) parts.push({ ...made, title: definition.name, lower: definition.name.replace(/[A-Z][a-z]/g, letters => letters.toLowerCase()), name });
             else skipped.push(kind ? `${definition.name} (not wired to an Arduino pin yet)` : `${definition.name} (no starter code for this part yet)`);
@@ -172,16 +182,25 @@ export function writeSketch(project) {
         else loop.pop();
     }
 
+    // On the Franzininho, Serial borrows PB0 and PB1, so it is left out when a part uses them.
+    // It also pauses every interrupt while it sends, which makes a servo twitch.
+    const sharedSerial = (profile.serialPins || []).filter(name => usedPins.has(name));
+    const servoTwitch = Boolean(profile.serialPins) && parts.some(part => (part.includes || []).includes(profile.servoHeader));
+    const printing = !sharedSerial.length && !servoTwitch;
+    const keep = lines => (printing ? lines : lines.filter(line => !line.startsWith('Serial.')).filter((line, index, all) => line || all[index - 1]));
     const includes = [...new Set(parts.flatMap(part => part.includes || []))];
     const helpers = [...new Set(parts.map(part => (part.helpers || []).join('\n')).filter(Boolean))];
     const code = [
         '// Written by Elera from your circuit. Change anything you like!',
         ...skipped.map(text => `// Not included: ${text}.`),
+        ...(printing ? [] : [sharedSerial.length
+            ? `// No Serial Monitor: on the ${profile.name} it would share pin ${sharedSerial.join(' and ')} with your parts.`
+            : `// No Serial Monitor: on the ${profile.name} printing pauses the servo's timing and makes it twitch.`]),
         ...(includes.length ? ['', ...includes.map(file => `#include <${file}>`)] : []),
         ...(helpers.length ? ['', ...helpers] : []),
         '', ...parts.flatMap(part => part.globals || []),
-        '', 'void setup() {', ...indent(['Serial.begin(9600);', ...parts.flatMap(part => part.setup || [])]), '}',
-        '', 'void loop() {', ...indent(loop), '}', '',
+        '', 'void setup() {', ...indent(keep(['Serial.begin(9600);', ...parts.flatMap(part => part.setup || [])])), '}',
+        '', 'void loop() {', ...indent(keep(loop)), '}', '',
     ].join('\n');
     return { code, skipped };
 }

@@ -1,5 +1,5 @@
 import {
-    adcConfig, ADCMuxInputType, ADCReference, portAConfig, portBConfig, portCConfig, portDConfig, portEConfig, portFConfig,
+    adcConfig, ADCMuxInputType, attinyTimer1Config, ADCReference, portAConfig, portBConfig, portCConfig, portDConfig, portEConfig, portFConfig,
     portGConfig, portHConfig, portJConfig, portKConfig, portLConfig, spiConfig, timer0Config, timer1Config, timer2Config,
     twiConfig, usart0Config,
 } from 'avr8js';
@@ -120,4 +120,52 @@ const ATMEGA2560 = Object.freeze({
     twi: { ...twiConfig, twiInterrupt: 39 * 2 },
 });
 
-export const CHIPS = Object.freeze({ atmega328p: ATMEGA328P, atmega2560: ATMEGA2560 });
+// ATtiny85 (Franzininho): one port, PB0-PB5 (pins 0-5 in code). Its interrupt
+// table uses one-word RJMP entries, so vector addresses are the vector number.
+// GIMSK (0x5B) and GIFR (0x5A) hold both INT0 and the pin-change interrupt;
+// `sharedFlags` tells the runner to clear both from one write.
+const ATTINY85_PORT_B = {
+    PIN: 0x36, DDR: 0x37, PORT: 0x38,
+    pinChange: { PCIE: 5, PCICR: 0x5b, PCIFR: 0x5a, PCMSK: 0x35, pinChangeInterrupt: 2, mask: 0x3f, offset: 0 },
+    externalInterrupts: [null, null, { EICR: 0x55, EIMSK: 0x5b, EIFR: 0x5a, index: 6, iscOffset: 0, interrupt: 1 }],
+};
+
+const ATTINY85 = Object.freeze({
+    id: 'attiny85',
+    name: 'Franzininho',
+    flashBytes: 0x2000,
+    // 512 bytes of RAM after 96 bytes of registers; avr8js counts 256 bytes of registers.
+    sramBytes: 512 - 0xa0,
+    ports: { B: ATTINY85_PORT_B },
+    pins: range(6, bit => [`PB${bit}`, ['B', bit]]),
+    // ADC0 is PB5 (the reset pin), ADC1 PB2, ADC2 PB4, ADC3 PB3; code reads them as A0 ... A3.
+    analogChannel: name => ({ PB5: 0, PB2: 1, PB4: 2, PB3: 3 })[name] ?? null,
+    timers: [
+        {
+            ...timer0Config,
+            TCCRA: 0x4a, TCCRB: 0x53, TCNT: 0x52, OCRA: 0x49, OCRB: 0x48, TIMSK: 0x59, TIFR: 0x58,
+            ovfInterrupt: 5, compAInterrupt: 10, compBInterrupt: 11,
+            TOV: 0x02, TOIE: 0x02, OCFA: 0x10, OCIEA: 0x10, OCFB: 0x08, OCIEB: 0x08,
+            compPortA: 0x38, compPinA: 0, compPortB: 0x38, compPinB: 1, externalClockPort: 0x38, externalClockPin: 2,
+        },
+        { ...attinyTimer1Config, attiny: true },
+    ],
+    adc: {
+        ...adcConfig,
+        ADMUX: 0x27, ADCSRA: 0x26, ADCH: 0x25, ADCL: 0x24, ADCSRB: 0x23, DIDR0: 0x34,
+        adcInterrupt: 8,
+        numChannels: 4,
+        muxInputMask: 0x0f,
+        muxChannels: {
+            ...range(4, channel => [channel, { type: ADCMuxInputType.SingleEnded, channel }]),
+            12: { type: ADCMuxInputType.Constant, voltage: 1.1 },
+            13: { type: ADCMuxInputType.Constant, voltage: 0 },
+        },
+        adcReferences: [ADCReference.AVCC, ADCReference.AREF, ADCReference.Internal1V1, ADCReference.Reserved],
+    },
+    // No hardware serial: the Arduino core sends Serial in software on PB0.
+    softSerialPin: 'PB0',
+    sharedFlags: 0x5a,
+});
+
+export const CHIPS = Object.freeze({ atmega328p: ATMEGA328P, atmega2560: ATMEGA2560, attiny85: ATTINY85 });

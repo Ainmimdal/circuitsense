@@ -10,7 +10,7 @@ import { writeFileSync } from 'node:fs';
 import { getLesson } from '../src/lessons/catalog.js';
 import { writeSketch } from '../src/simulation/sketch-writer.js';
 
-// The lesson circuit with its Uno swapped for a Mega; the pin names it uses exist on both.
+// The lesson circuit with its Uno swapped for a Nano RP2040 Connect, whose pins are D2 ... D13.
 function rp2040Version(project) {
     const board = project.components.find(component => component.definitionId === 'arduino-uno');
     Object.assign(board, { definitionId: 'nano-rp2040-connect', footprintId: 'free:nano-rp2040-connect' });
@@ -20,6 +20,18 @@ function rp2040Version(project) {
     return project;
 }
 
+// The lesson circuit with its Uno swapped for a Franzininho: A0 moves to PB2 (A1), pin 9 to PB4.
+const FRANZININHO_PIN = { '5V': 'VCC.1', 'GND.1': 'GND.1', A0: 'PB2', 9: 'PB4', 13: 'PB1', 2: 'PB3' };
+function franzininhoVersion(project) {
+    const board = project.components.find(component => component.definitionId === 'arduino-uno');
+    Object.assign(board, { definitionId: 'franzininho', footprintId: 'free:franzininho' });
+    for (const wire of project.wires) for (const end of [wire.from, wire.to]) {
+        if (end.componentId === board.id) end.pinId = FRANZININHO_PIN[end.pinId];
+    }
+    return project;
+}
+
+// The lesson circuit with its Uno swapped for a Mega; the pin names it uses exist on both.
 function megaVersion(project) {
     const board = project.components.find(component => component.definitionId === 'arduino-uno');
     Object.assign(board, { definitionId: 'arduino-mega', footprintId: 'free:arduino-mega' });
@@ -252,11 +264,35 @@ void setup() { arm.attach(D9); arm.write(90); tone(D8, 440); }
 void loop() { delay(10); }`;
 sketches['rp2040-written:servo-knob'] = writeSketch(rp2040Version(getLesson('servo-knob').build())).code;
 
+// Franzininho (ATtiny85) builds (test/simulation-franzininho.test.js). Names starting "franzininho".
+sketches['franzininho:basics'] = `volatile int presses = 0;
+void onPress() { presses++; }
+void setup() {
+  Serial.begin(9600);
+  pinMode(1, OUTPUT);
+  pinMode(3, INPUT_PULLUP);
+  analogWrite(4, 64);
+  pinMode(2, INPUT);
+  attachInterrupt(0, onPress, FALLING);
+}
+void loop() {
+  digitalWrite(1, HIGH); delay(100); digitalWrite(1, LOW); delay(100);
+  Serial.print("a3="); Serial.print(analogRead(A3));
+  Serial.print(" d3="); Serial.print(digitalRead(3));
+  Serial.print(" presses="); Serial.print(presses);
+  Serial.print(" ms="); Serial.println(millis());
+}`;
+sketches['franzininho:tone'] = `void setup() { tone(3, 440); analogWrite(1, 32); }
+void loop() { delay(10); }`;
+sketches['franzininho-written:servo-knob'] = writeSketch(franzininhoVersion(getLesson('servo-knob').build())).code;
+sketches['franzininho-written:knob-dimmer'] = writeSketch(franzininhoVersion(getLesson('knob-dimmer').build())).code;
+
 const server = (process.argv[2] || '').replace(/\/$/, '');
+const boardFor = name => ({ mega: 'mega', rp2040: 'nano_rp2040', franzininho: 'franzininho' })[name.split(/[:-]/)[0]] || 'uno';
 const programs = {};
 for (const [name, sketch] of Object.entries(sketches)) {
     const response = await fetch(`${server}/compile`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sketch, board: name.startsWith('mega') ? 'mega' : name.startsWith('rp2040') ? 'nano_rp2040' : 'uno' }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sketch, board: boardFor(name) }),
     });
     const result = await response.json();
     if (!result.hex) throw new Error(`${name}: ${result.errors || result.error}`);

@@ -1,11 +1,11 @@
 import {
-    AVRADC, AVRIOPort, AVRSPI, AVRTimer, AVRTWI, AVRUSART, CPU, PinState, avrInstruction,
+    ATtinyTimer1, AVRADC, AVRIOPort, AVRSPI, AVRTimer, AVRTWI, AVRUSART, CPU, PinState, avrInstruction,
 } from 'avr8js';
 
 import { CHIPS } from './chips.js';
 
-// Runs a compiled sketch on a simulated ATmega328P (Arduino Uno and Nano) or
-// ATmega2560 (Arduino Mega); chips.js describes each chip.
+// Runs a compiled sketch on a simulated ATmega328P (Arduino Uno and Nano),
+// ATmega2560 (Arduino Mega) or ATtiny85 (Franzininho); chips.js describes each chip.
 // It knows nothing about the circuit: it reports what each pin is doing and
 // accepts the voltage on each pin from the outside.
 
@@ -38,9 +38,42 @@ export function parseIntelHex(text, size = CHIPS.atmega328p.flashBytes, boardNam
     return flash;
 }
 
+// avr8js runs the ATtiny85's Timer1 PWM as phase-correct and never drives its pins.
+// On the real chip it counts 0..OCR1C; the output goes HIGH at 0 and LOW at the
+// compare match (the other way round when inverted), which is what analogWrite on pin 4 uses.
+const PIN_SET = 2; // avr8js PinOverrideMode.Set, which the package does not export
+const PIN_CLEAR = 3;
+class Attiny85Timer1 extends ATtinyTimer1 {
+    levels = {};
+
+    get ctcMode() {
+        return Boolean(this.tccr1 & 0x80) || this.pwmA || this.pwmB;
+    }
+
+    updateCompConfig() {
+        super.updateCompConfig();
+        this.levels = {};
+    }
+
+    timerUpdated(value, prevValue) {
+        super.timerUpdated(value, prevValue);
+        const port = this.cpu.gpioByPort[this.config.compPortB];
+        for (const [on, com, ocr, pin] of [[this.pwmA, this.comA, this.ocrA, this.config.compPinA], [this.pwmB, this.comB, this.ocrB, this.config.compPinB]]) {
+            if (!on || !com || !port) continue;
+            const high = (value < ocr || ocr >= this.TOP) !== (com === 3);
+            if (this.levels[pin] === high) continue;
+            this.levels[pin] = high;
+            port.timerOverridePin(pin, high ? PIN_SET : PIN_CLEAR);
+        }
+    }
+}
+
 export class AvrRunner {
-    /** `chip` is a key of CHIPS: 'atmega328p' (Uno, Nano) or 'atmega2560' (Mega). */
-    constructor(hex, { onSerial = null, chip = 'atmega328p' } = {}) {
+    /**
+     * `chip` is a key of CHIPS: 'atmega328p' (Uno, Nano), 'atmega2560' (Mega) or 'attiny85' (Franzininho).
+     * `serialBaud` matters only on chips without a hardware serial port, where Serial is decoded from a pin.
+     */
+    constructor(hex, { onSerial = null, chip = 'atmega328p', serialBaud = 9600 } = {}) {
         const spec = CHIPS[chip];
         if (!spec) throw new RangeError(`No simulator for the ${chip} chip.`);
         this.chip = chip;
@@ -49,39 +82,46 @@ export class AvrRunner {
         const flash = parseIntelHex(hex, spec.flashBytes, `an ${spec.name}`);
         this.cpu = new CPU(new Uint16Array(flash.buffer), spec.sramBytes);
         this.ports = Object.fromEntries(Object.entries(spec.ports).map(([name, config]) => [name, new AVRIOPort(this.cpu, config)]));
-        this.timers = spec.timers.map(config => new AVRTimer(this.cpu, config));
+        this.timers = spec.timers.map(config => (config.attiny ? new Attiny85Timer1(this.cpu, config) : new AVRTimer(this.cpu, config)));
+        if (spec.sharedFlags) this.#shareFlagRegister(spec.sharedFlags);
         this.adc = new AVRADC(this.cpu, spec.adc);
-        this.usart = new AVRUSART(this.cpu, spec.usart, CPU_HZ);
-        this.usart.onByteTransmit = byte => onSerial?.(String.fromCharCode(byte));
-        // SPI: a byte goes to every device whose chip-select pin is held LOW.
         this.spiDevices = [];
-        this.spi = new AVRSPI(this.cpu, spec.spi, CPU_HZ);
-        const pinIs = (name, wanted) => { const [port, bit] = this.pinMap[name]; return this.ports[port].pinState(bit) === wanted; };
-        this.spi.onTransfer = value => {
-            let answer = 0xff;
-            for (const { select, command, device } of this.spiDevices) {
-                if (pinIs(select, PinState.Low)) answer = device.transfer(value, command ? pinIs(command, PinState.High) : true);
-            }
-            return answer;
-        };
-        // I2C (Wire): bytes go to the device registered at the address; nobody home means no acknowledge.
         this.i2c = new Map();
-        this.twi = new AVRTWI(this.cpu, spec.twi, CPU_HZ);
-        let device = null;
-        this.twi.eventHandler = {
-            start: () => this.twi.completeStart(),
-            stop: () => this.twi.completeStop(),
-            connectToSlave: address => {
-                device = this.i2c.get(address) || null;
-                device?.begin();
-                this.twi.completeConnect(Boolean(device));
-            },
-            writeByte: value => {
-                device?.write(value);
-                this.twi.completeWrite(Boolean(device));
-            },
-            readByte: () => this.twi.completeRead(device ? device.read() : 0xff),
-        };
+        if (spec.usart) {
+            this.usart = new AVRUSART(this.cpu, spec.usart, CPU_HZ);
+            this.usart.onByteTransmit = byte => onSerial?.(String.fromCharCode(byte));
+        }
+        const pinIs = (name, wanted) => { const [port, bit] = this.pinMap[name]; return this.ports[port].pinState(bit) === wanted; };
+        if (spec.spi) {
+            // SPI: a byte goes to every device whose chip-select pin is held LOW.
+            this.spi = new AVRSPI(this.cpu, spec.spi, CPU_HZ);
+            this.spi.onTransfer = value => {
+                let answer = 0xff;
+                for (const { select, command, device } of this.spiDevices) {
+                    if (pinIs(select, PinState.Low)) answer = device.transfer(value, command ? pinIs(command, PinState.High) : true);
+                }
+                return answer;
+            };
+        }
+        if (spec.twi) {
+            // I2C (Wire): bytes go to the device registered at the address; nobody home means no acknowledge.
+            this.twi = new AVRTWI(this.cpu, spec.twi, CPU_HZ);
+            let device = null;
+            this.twi.eventHandler = {
+                start: () => this.twi.completeStart(),
+                stop: () => this.twi.completeStop(),
+                connectToSlave: address => {
+                    device = this.i2c.get(address) || null;
+                    device?.begin();
+                    this.twi.completeConnect(Boolean(device));
+                },
+                writeByte: value => {
+                    device?.write(value);
+                    this.twi.completeWrite(Boolean(device));
+                },
+                readByte: () => this.twi.completeRead(device ? device.read() : 0xff),
+            };
+        }
         // Per pin: cycles spent high since the last sample(), plus the last high pulse and the gap between rising edges.
         this.tracks = Object.fromEntries(Object.keys(this.pinMap).map(name => [name, { mode: PinState.Input, high: false, since: 0, highCycles: 0, pulse: 0, lastRise: -Infinity, period: 0 }]));
         // Set when a pin switches between input, pull-up and output, so the circuit can react before the next read.
@@ -97,6 +137,7 @@ export class AvrRunner {
         for (const [portName, port] of Object.entries(this.ports)) {
             port.addListener(() => this.#trackPort(portName));
         }
+        if (spec.softSerialPin) this.#listenSoftSerial(spec.softSerialPin, serialBaud, onSerial);
     }
 
     #trackPort(portName) {
@@ -129,6 +170,45 @@ export class AvrRunner {
             track.high = high;
             track.since = now;
         }
+    }
+
+    // One write to a flag register shared by INT0 and the pin-change interrupt clears whichever flags it names.
+    #shareFlagRegister(register) {
+        const cpu = this.cpu;
+        cpu.writeHooks[register] = value => {
+            for (const gpio of cpu.gpioPorts) {
+                if (gpio.PCINT) cpu.clearInterruptByFlag(gpio.PCINT, value);
+                for (const external of gpio.externalInts) if (external && !external.constant) cpu.clearInterruptByFlag(external, value);
+            }
+            return true;
+        };
+    }
+
+    // Software serial (8 data bits, no parity, 1 stop bit): a falling edge on an idle line starts a byte;
+    // each bit is read from the line in the middle of its slot.
+    #listenSoftSerial(pin, baud, onSerial) {
+        const bitCycles = CPU_HZ / baud;
+        let frame = null;
+        const levelAt = cycle => {
+            let level = false;
+            for (const [at, high] of frame.edges) if (at <= cycle) level = high;
+            return level;
+        };
+        this.watch(pin, {
+            edge: high => {
+                if (frame) { frame.edges.push([this.cpu.cycles, high]); return; }
+                if (high || this.outputLevel(pin) === null) return;
+                const start = this.cpu.cycles;
+                frame = { start, edges: [[start, false]] };
+                this.cpu.addClockEvent(() => {
+                    let byte = 0;
+                    for (let bit = 0; bit < 8; bit++) if (levelAt(start + (1.5 + bit) * bitCycles)) byte |= 1 << bit;
+                    const stopOk = levelAt(start + 9.5 * bitCycles);
+                    frame = null;
+                    if (stopOk) onSerial?.(String.fromCharCode(byte));
+                }, Math.round(9.6 * bitCycles));
+            },
+        });
     }
 
     watch(pin, handlers) {

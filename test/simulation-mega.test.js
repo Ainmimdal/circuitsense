@@ -118,7 +118,7 @@ test('written code for a Mega uses its own PWM pins', () => {
 
 test('boards the simulator cannot run say so in plain words', () => {
     const esp32 = circuit('esp32-devkit-v1', [], []);
-    assert.match(esp32.error, /Uno, Nano or Mega/);
+    assert.match(esp32.error, /Uno, Nano, Mega/);
     assert.equal(circuit('arduino-nano', [], []).chip, 'atmega328p');
 });
 

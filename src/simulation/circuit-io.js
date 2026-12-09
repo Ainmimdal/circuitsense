@@ -58,7 +58,7 @@ export function createCircuitSimulation(project) {
     if (!board) {
         return {
             error: controllers.length
-                ? 'The simulator can run code on an Arduino Uno, Nano or Mega. ESP32 and other boards use chips it cannot copy yet, so swap the board to try your code here.'
+                ? 'The simulator can run code on an Arduino Uno, Nano, Mega, Nano RP2040 Connect or a Franzininho. ESP32 and other boards use chips it cannot copy yet, so swap the board to try your code here.'
                 : 'Add an Arduino Uno to the canvas first. The code needs a board to run on.',
         };
     }
@@ -401,6 +401,10 @@ export function createCircuitSimulation(project) {
                 if (powered) components[part.id] = part.device.state();
             }
         }
+
+        // The board's own LED (pin 13 on an Uno) and its power light, so starter code shows on the board itself.
+        const led = profile.builtinLed;
+        components[board.id] = { ledPower: true, ...(led ? { [led.prop]: Boolean(pins[led.pin]?.output && pins[led.pin].level > .02) } : {}) };
 
         const pinLevels = {};
         for (const pin of ioPins) if (!pins[pin.name]?.output) {

@@ -1,8 +1,8 @@
 import { AvrRunner } from './avr-runner.js';
 
 /**
- * The simulator for a chip from circuit-io's `chip`: AvrRunner for the Uno, Nano
- * and Mega, Rp2040Runner for the Nano RP2040 Connect. The RP2040 one is loaded on
+ * The simulator for a chip from circuit-io's `chip`: AvrRunner for the Uno, Nano,
+ * Mega and Franzininho, Rp2040Runner for the Nano RP2040 Connect. The RP2040 one is loaded on
  * first use, as most circuits never need it.
  */
 export async function createRunner(chip, hex, options = {}) {
