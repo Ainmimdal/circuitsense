@@ -493,6 +493,8 @@ const defineWokwiComponent = definition => {
         id: 'arduino-mega', name: 'Arduino Mega', tag: 'wokwi-arduino-mega', category: 'board',
         size: { width: 388, height: 192 }, isBoard: true, isControllerBoard: true, autoWireTarget: true,
         autoWirePins: ARDUINO_MEGA_PINS,
+        // The SDA and SCL header pins are the same wires as pins 20 and 21.
+        pinGroups: [['20', 'SDA'], ['21', 'SCL']],
         breadboard: { mountable: false, reason: 'The Mega exposes female sockets and connects to a breadboard with male jumpers.' },
         description: 'Arduino Mega 2560 controller board with female headers',
     },

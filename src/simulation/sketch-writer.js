@@ -2,16 +2,17 @@ import { getComponentDef } from '../component-library.js';
 import { getBoardPinTable } from '../core/board-pins.js';
 import { ConnectivityResolver } from '../physical/connectivity.js';
 import { componentPinRef, connectionRefKey } from '../physical/model.js';
+import { boardProfile, isSimulatedPin, SIMULATED_BOARDS } from './simulated-boards.js';
 
 // Writes an Arduino sketch for the circuit on the canvas from its wiring.
 // When the circuit has a sensor and something to drive, the sensor controls
 // it ("the harder you turn, the brighter"); otherwise every part is tried in
 // turn. Everything is also printed to the Serial Monitor.
 //
-// shortcut: Uno and Nano pin rules only, and parts without a recipe below get
-// a comment instead of code; add a recipe when a lesson needs the part.
+// Pin rules (PWM pins, the I2C bus) come from the board's profile in
+// simulated-boards.js. shortcut: parts without a recipe below get a comment
+// instead of code; add a recipe when a lesson needs the part.
 
-const PWM_PINS = ['3', '5', '6', '9', '10', '11'];
 const BUTTON_LEGS = { pushbutton: ['1.l', '2.l', '1.r', '2.r'], 'pushbutton-6mm': ['1.l', '2.l', '1.r', '2.r'], 'slide-switch': ['2', '1', '3'] };
 
 // Each recipe gets the part's wiring as `pin(partPin)` (an Arduino pin name or
@@ -19,10 +20,10 @@ const BUTTON_LEGS = { pushbutton: ['1.l', '2.l', '1.r', '2.r'], 'pushbutton-6mm'
 // expression from 0.0 to 1.0 for sensors; `drive(level)` gives the lines that
 // make an output follow a level.
 const RECIPES = {
-    led: ({ pin, NAME }) => pin('A') && {
+    led: ({ pin, NAME, pwm }) => pin('A') && {
         globals: [`const int ${NAME} = ${pin('A')};`],
         setup: [`pinMode(${NAME}, OUTPUT);`],
-        drive: level => [PWM_PINS.includes(pin('A')) ? `analogWrite(${NAME}, ${level} * 255);` : `digitalWrite(${NAME}, ${level} > 0.5 ? HIGH : LOW);`],
+        drive: level => [pwm.includes(pin('A')) ? `analogWrite(${NAME}, ${level} * 255);` : `digitalWrite(${NAME}, ${level} > 0.5 ? HIGH : LOW);`],
     },
     'rgb-led': ({ pin, ID }) => pin('R') && pin('G') && pin('B') && {
         globals: [`const int ${ID}_RED = ${pin('R')}, ${ID}_GREEN = ${pin('G')}, ${ID}_BLUE = ${pin('B')};`],
@@ -110,17 +111,20 @@ const indent = lines => lines.map(line => (line ? `  ${line}` : ''));
 
 /** `{ code, skipped }` for the project, or `{ error }` in beginner language when there is nothing to write for. */
 export function writeSketch(project) {
-    const board = project.components.find(component => ['arduino-uno', 'arduino-nano'].includes(component.definitionId));
+    const board = project.components.find(component => SIMULATED_BOARDS.includes(component.definitionId));
     if (!board) return { error: 'Add an Arduino Uno to the canvas first, then wire your parts to it.' };
     const resolver = new ConnectivityResolver(project);
     const net = (componentId, pinId) => resolver.graph.find(connectionRefKey(componentPinRef(componentId, pinId)));
     const boardPins = getBoardPinTable(board.definitionId).pins.map(pin => pin.name);
-    const boardNet = new Map(boardPins.map(name => [net(board.id, name), name]));
+    const profile = boardProfile(board.definitionId);
+    // The first name wins, so a Mega's SDA header reads as pin 20.
+    const boardNet = new Map();
+    for (const name of boardPins) if (!boardNet.has(net(board.id, name))) boardNet.set(net(board.id, name), name);
     const resistors = project.components.filter(component => getComponentDef(component.definitionId)?.simulation?.kind === 'resistor')
         .map(component => [net(component.id, '1'), net(component.id, '2')]);
     // The board pin on this net, or on the far side of one resistor.
     const boardPin = id => boardNet.get(id) ?? resistors.flatMap(([a, b]) => (a === id ? [b] : b === id ? [a] : [])).map(other => boardNet.get(other)).find(Boolean);
-    const isIo = name => /^(\d+|A[0-5])$/.test(name || '');
+    const isIo = name => Boolean(name) && isSimulatedPin(profile, name);
 
     const used = new Map(), parts = [], skipped = [];
     for (const component of project.components) {
@@ -138,10 +142,10 @@ export function writeSketch(project) {
             const ID = name.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase();
             const pin = pinId => { const found = boardPin(net(component.id, pinId)); return isIo(found) ? found : null; };
             const made = kind && RECIPES[kind]({
-                pin, name, ID, NAME: `${ID}_PIN`,
+                pin, name, ID, NAME: `${ID}_PIN`, pwm: profile.pwm,
                 simulation, legs: BUTTON_LEGS[definition.id],
                 grounded: pinId => /^GND/.test(boardNet.get(net(component.id, pinId)) || ''),
-                onBus: simulation.sda && boardPin(net(component.id, simulation.sda)) === 'A4' && boardPin(net(component.id, simulation.scl)) === 'A5',
+                onBus: simulation.sda && boardPin(net(component.id, simulation.sda)) === profile.sda && boardPin(net(component.id, simulation.scl)) === profile.scl,
             });
             if (made) parts.push({ ...made, title: definition.name, lower: definition.name.replace(/[A-Z][a-z]/g, letters => letters.toLowerCase()), name });
             else skipped.push(kind ? `${definition.name} (not wired to an Arduino pin yet)` : `${definition.name} (no starter code for this part yet)`);

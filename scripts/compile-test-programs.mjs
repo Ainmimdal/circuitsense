@@ -10,6 +10,13 @@ import { writeFileSync } from 'node:fs';
 import { getLesson } from '../src/lessons/catalog.js';
 import { writeSketch } from '../src/simulation/sketch-writer.js';
 
+// The lesson circuit with its Uno swapped for a Mega; the pin names it uses exist on both.
+function megaVersion(project) {
+    const board = project.components.find(component => component.definitionId === 'arduino-uno');
+    Object.assign(board, { definitionId: 'arduino-mega', footprintId: 'free:arduino-mega' });
+    return project;
+}
+
 const sketches = {
     // Drives the LCD backpack with plain Wire calls, the same bytes LiquidCrystal_I2C sends.
     lcdAndClock: `#include <Wire.h>
@@ -179,11 +186,39 @@ void loop() {}`,
 // The code Elera writes for these lesson circuits (test/sketch-writer.test.js runs it).
 for (const id of ['traffic-light', 'doorbell', 'distance-alarm', 'servo-knob']) sketches[`written:${id}`] = writeSketch(getLesson(id).build()).code;
 
+// Arduino Mega builds (test/simulation-mega.test.js). Names starting "mega" are compiled for the Mega.
+sketches['mega:basics'] = `#include <Wire.h>
+volatile unsigned int edges = 0;
+void onEdge() { edges++; }
+void setup() {
+  Serial.begin(9600);
+  pinMode(13, OUTPUT);
+  pinMode(53, INPUT_PULLUP);
+  pinMode(22, OUTPUT);
+  analogWrite(44, 64);
+  analogWrite(9, 128);
+  analogWrite(2, 191);
+  attachInterrupt(digitalPinToInterrupt(3), onEdge, RISING);
+  Wire.begin();
+  Wire.beginTransmission(0x3C); Wire.write(0x42); byte ack = Wire.endTransmission();
+  Serial.print("mega ok i2c="); Serial.println(ack);
+}
+void loop() {
+  digitalWrite(13, HIGH); digitalWrite(22, HIGH); delay(100);
+  digitalWrite(13, LOW); digitalWrite(22, LOW); delay(100);
+  Serial.print("a0="); Serial.print(analogRead(A0));
+  Serial.print(" a8="); Serial.print(analogRead(A8));
+  Serial.print(" edges="); Serial.print(edges);
+  Serial.print(" ms="); Serial.println(millis());
+}`;
+sketches['mega:lcdAndClock'] = sketches.lcdAndClock;
+sketches['mega-written:servo-knob'] = writeSketch(megaVersion(getLesson('servo-knob').build())).code;
+
 const server = (process.argv[2] || '').replace(/\/$/, '');
 const programs = {};
 for (const [name, sketch] of Object.entries(sketches)) {
     const response = await fetch(`${server}/compile`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sketch }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sketch, board: name.startsWith('mega') ? 'mega' : 'uno' }),
     });
     const result = await response.json();
     if (!result.hex) throw new Error(`${name}: ${result.errors || result.error}`);

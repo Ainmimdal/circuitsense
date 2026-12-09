@@ -26,4 +26,8 @@ jobs:
             -d '{"sketch":"void setup() { pinMode(13, OUTPUT) }\nvoid loop() {}\n"}')
           echo "$bad"
           echo "$bad" | grep -q 'sketch.ino:1:.*error'
+          mega=$(curl -sf -X POST localhost:8787/compile -H 'Content-Type: application/json' \
+            -d '{"board":"mega","sketch":"#include <Servo.h>\nServo arm;\nvoid setup() { arm.attach(44); analogWrite(45, 9); Serial.println(analogRead(A15)); }\nvoid loop() {}\n"}')
+          echo "$mega" | head -c 200
+          echo "$mega" | grep -q '"hex":":10'
           docker stop compile

@@ -204,7 +204,7 @@ class CodePanel extends LitElement {
         // Browsers only allow sound that starts from a click.
         try { this._audio ||= new AudioContext(); } catch { /* No sound on this browser; everything else still works. */ }
         this._status = 'building';
-        const result = await compileSketch(this._code);
+        const result = await compileSketch(this._code, { board: circuit.compileBoard });
         if (this._status !== 'building') return;
         if (!result.hex) {
             this._status = 'idle';
@@ -214,7 +214,13 @@ class CodePanel extends LitElement {
         }
         this._serialBuffer = '';
         this._serial = '';
-        this._runner = new AvrRunner(result.hex, { onSerial: text => { if (text !== '\r') this._serialBuffer += text; } });
+        try {
+            this._runner = new AvrRunner(result.hex, { chip: circuit.chip, onSerial: text => { if (text !== '\r') this._serialBuffer += text; } });
+        } catch (error) {
+            this._status = 'idle';
+            this._notice = error.message;
+            return;
+        }
         this._circuit = circuit;
         this._inputs = circuit.inputs;
         this._values = Object.fromEntries(circuit.inputs.map(input => [input.id, this._values[input.id] ?? input.value]));
@@ -251,6 +257,12 @@ class CodePanel extends LitElement {
         if (circuit.error) {
             this._stop();
             this._notice = circuit.error;
+            return;
+        }
+        // An Uno program cannot keep running on a Mega: the pins sit on different parts of the chip.
+        if (this._runner && circuit.chip !== this._runner.chip) {
+            this._stop();
+            this._notice = 'The board changed, so the program stopped. Press Run to build it for the new board.';
             return;
         }
         this._circuit = circuit;

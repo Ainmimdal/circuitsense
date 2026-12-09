@@ -11,7 +11,8 @@ import { join } from 'node:path';
 
 const PORT = Number(process.env.PORT || 8787);
 const ARDUINO_CLI = process.env.ARDUINO_CLI || 'arduino-cli';
-const FQBN = 'arduino:avr:uno';
+// The boards the in-browser simulator runs (src/simulation/simulated-boards.js).
+const BOARDS = { uno: 'arduino:avr:uno', mega: 'arduino:avr:mega:cpu=atmega2560' };
 // Comma-separated list of sites allowed to call this server, or * for any.
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '*').split(',').map(item => item.trim()).filter(Boolean);
 const MAX_SKETCH_BYTES = 64 * 1024;
@@ -33,13 +34,13 @@ function run(command, args) {
     });
 }
 
-async function compile(sketch) {
+async function compile(sketch, board) {
     const directory = await mkdtemp(join(tmpdir(), 'elera-'));
     try {
         const sketchDirectory = join(directory, 'sketch');
         await mkdir(sketchDirectory);
         await writeFile(join(sketchDirectory, 'sketch.ino'), sketch);
-        const result = await run(ARDUINO_CLI, ['compile', '--fqbn', FQBN, '--output-dir', join(directory, 'out'), sketchDirectory]);
+        const result = await run(ARDUINO_CLI, ['compile', '--fqbn', BOARDS[board], '--output-dir', join(directory, 'out'), sketchDirectory]);
         if (result.timedOut) return { status: 504, body: { error: 'The compiler took too long. Try again.' } };
         if (!result.ok) {
             // Students should see "sketch.ino:5:3", not the server's temporary folder.
@@ -53,10 +54,10 @@ async function compile(sketch) {
 }
 
 // One compile at a time: the free hosting tier has a fraction of a CPU.
-function enqueue(sketch) {
+function enqueue(sketch, board) {
     if (waiting >= MAX_QUEUE) return Promise.resolve({ status: 503, body: { error: 'The compile server is busy. Try again in a moment.' } });
     waiting++;
-    const job = queue.then(() => compile(sketch)).finally(() => { waiting--; });
+    const job = queue.then(() => compile(sketch, board)).finally(() => { waiting--; });
     queue = job.catch(() => {});
     return job;
 }
@@ -106,8 +107,9 @@ const server = createServer(async (request, response) => {
         if (rateLimited(address)) return send(429, { error: 'Too many compiles in a minute. Wait a little and try again.' });
 
         let sketch;
+        let board;
         try {
-            sketch = JSON.parse(await readBody(request)).sketch;
+            ({ sketch, board = 'uno' } = JSON.parse(await readBody(request)));
         } catch {
             return send(400, { error: 'Send JSON like {"sketch": "..."} up to 64 KB.' });
         }
@@ -115,10 +117,12 @@ const server = createServer(async (request, response) => {
             return send(400, { error: 'Send JSON like {"sketch": "..."} up to 64 KB.' });
         }
 
-        const key = createHash('sha256').update(sketch).digest('hex');
+        if (!Object.hasOwn(BOARDS, board)) return send(400, { error: `Elera can build code for ${Object.keys(BOARDS).join(' and ')} boards.` });
+
+        const key = createHash('sha256').update(`${board}\n${sketch}`).digest('hex');
         let result = cache.get(key);
         if (!result) {
-            result = await enqueue(sketch);
+            result = await enqueue(sketch, board);
             if (result.status === 200) {
                 cache.set(key, result);
                 if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value);

@@ -4,7 +4,7 @@ import { LED_COLOR_PROFILES } from '../core/led-resistor.js';
 import { ConnectivityResolver, UnionFind } from '../physical/connectivity.js';
 import { componentPinRef, connectionRefKey } from '../physical/model.js';
 import { solveDc } from './dc-solver.js';
-import { SIMULATED_BOARDS } from './simulated-boards.js';
+import { boardProfile, isSimulatedPin, SIMULATED_BOARDS } from './simulated-boards.js';
 import { createI2cDevice } from './i2c-devices.js';
 import { createPinDevice, shaftAngle } from './pin-devices.js';
 import { createSpiDevice } from './spi-devices.js';
@@ -57,19 +57,20 @@ export function createCircuitSimulation(project) {
     if (!board) {
         return {
             error: controllers.length
-                ? 'The simulator can run code on an Arduino Uno or Nano for now. Swap the board to try your code here.'
+                ? 'The simulator can run code on an Arduino Uno, Nano or Mega. ESP32 and other boards use chips it cannot copy yet, so swap the board to try your code here.'
                 : 'Add an Arduino Uno to the canvas first. The code needs a board to run on.',
         };
     }
 
     const resolver = new ConnectivityResolver(project);
     const net = (componentId, pinId) => resolver.graph.find(connectionRefKey(componentPinRef(componentId, pinId)));
+    const profile = boardProfile(board.definitionId);
     const boardPins = getBoardPinTable(board.definitionId).pins;
     const supplies = boardPins.flatMap(pin => pin.capabilities.includes('ground') ? [[net(board.id, pin.name), 0]]
         : pin.capabilities.includes('power') ? [[net(board.id, pin.name), pin.name.startsWith('3') ? .66 : 1]] : []);
     // Ground first, so a 5 V to ground short reads as 0 instead of lighting things.
     supplies.sort((a, b) => a[1] - b[1]);
-    const ioPins = boardPins.filter(pin => /^(\d+|A[0-5])$/.test(pin.name)).map(pin => ({ name: pin.name, net: net(board.id, pin.name) }));
+    const ioPins = boardPins.filter(pin => isSimulatedPin(profile, pin.name)).map(pin => ({ name: pin.name, net: net(board.id, pin.name) }));
 
     const parts = [];
     const inputs = [];
@@ -95,8 +96,8 @@ export function createCircuitSimulation(project) {
                 const part = parts[parts.length - 1];
                 if (simulation.input) inputs.push({ id: key, kind: 'dial', label: simulation.input, value: .5 });
                 part.device = createI2cDevice(simulation.device, { ...simulation, tilt: () => part.tilt ?? .5 });
-                // On an Uno and Nano the I2C bus is pins A4 (SDA) and A5 (SCL).
-                if (pin(simulation.sda) === bus('A4') && pin(simulation.scl) === bus('A5')) i2c.push({ address: definition.i2cAddress, device: part.device });
+                // The I2C bus is A4 (SDA) and A5 (SCL) on an Uno or Nano, 20 and 21 on a Mega.
+                if (pin(simulation.sda) === bus(profile.sda) && pin(simulation.scl) === bus(profile.scl)) i2c.push({ address: definition.i2cAddress, device: part.device });
             }
             if (simulation.kind === 'encoder') inputs.push({ id: key, kind: 'dial', label: simulation.label, value: .5 });
             if (simulation.kind === 'pin-device') {
@@ -114,9 +115,9 @@ export function createCircuitSimulation(project) {
                 const part = parts[parts.length - 1];
                 part.device = createSpiDevice(simulation.device, simulation.options);
                 const wired = pinId => ioPins.find(io => io.net === pin(pinId))?.name;
-                // On an Uno and Nano the SPI bus is pins 11 (data out), 12 (data in) and 13 (clock).
-                const onBus = pin(simulation.data) === bus('11') && pin(simulation.clock) === bus('13') &&
-                    (!simulation.reply || pin(simulation.reply) === bus('12'));
+                // The SPI bus is 11 (data out), 12 (data in) and 13 (clock) on an Uno or Nano, 51, 50 and 52 on a Mega.
+                const onBus = pin(simulation.data) === bus(profile.mosi) && pin(simulation.clock) === bus(profile.sck) &&
+                    (!simulation.reply || pin(simulation.reply) === bus(profile.miso));
                 if (onBus && wired(simulation.select)) spi.push({ select: wired(simulation.select), command: simulation.command && wired(simulation.command), device: part.device });
             }
             if (simulation.kind === 'distance') {
@@ -406,5 +407,5 @@ export function createCircuitSimulation(project) {
         return { components, pinLevels, sound };
     }
 
-    return { boardId: board.definitionId, inputs, echoes, i2c, spi, pinDevices, pixelStrips, parts, evaluate };
+    return { boardId: board.definitionId, chip: profile.chip, compileBoard: profile.compileBoard, inputs, echoes, i2c, spi, pinDevices, pixelStrips, parts, evaluate };
 }

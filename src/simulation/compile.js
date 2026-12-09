@@ -20,8 +20,9 @@ void loop() {
 
 const normalise = code => String(code).replace(/\r\n/g, '\n').trim();
 
-export function prebuiltHex(code) {
-    return prebuilt.find(item => normalise(item.code) === normalise(code))?.hex || null;
+/** The ready-made program for `code` on `board` ('uno' or 'mega'), or null. Entries without a board are Uno builds. */
+export function prebuiltHex(code, board = 'uno') {
+    return prebuilt.find(item => (item.board || 'uno') === board && normalise(item.code) === normalise(code))?.hex || null;
 }
 
 // Each rule: a compiler message pattern and what to tell a beginner instead.
@@ -81,15 +82,15 @@ export function explainCompileErrors(output) {
 export const compileServerUrl = () => (import.meta.env?.VITE_COMPILE_URL || '').replace(/\/$/, '');
 
 /** Resolves to `{ hex }`, `{ problems }` (mistakes in the code) or `{ unavailable: message }`. */
-export async function compileSketch(code, { server = compileServerUrl(), fetchImpl = globalThis.fetch } = {}) {
-    const ready = prebuiltHex(code);
+export async function compileSketch(code, { board = 'uno', server = compileServerUrl(), fetchImpl = globalThis.fetch } = {}) {
+    const ready = prebuiltHex(code, board);
     if (ready) return { hex: ready };
     if (!server) {
         return { unavailable: 'Changed code needs the compile server, and this copy of Elera does not have one set up. The starter code still runs: press "Starter code" to get it back.' };
     }
     try {
         const response = await fetchImpl(`${server}/compile`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sketch: code }),
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sketch: code, board }),
         });
         const result = await response.json();
         if (result.hex) return { hex: result.hex };

@@ -458,10 +458,13 @@ class ComponentSidebar extends LitElement {
       ? 'Fritzing'
       : metadata.source === 'custom' ? 'My part' : '';
     // How the part connects is what a beginner needs here; importer variant codes are not.
-    const detail = metadata.mounting === 'breadboard' ? 'Plugs into breadboard' :
-      metadata.mounting === 'surface' ? 'Build on this' :
-        SIMULATED_BOARDS.includes(component.id) ? 'Runs your code' :
-          component.isControllerBoard || component.category === 'board' ? 'Wiring only for now' : 'Connect with wires';
+    // A board whose code cannot run here says so first, even when it plugs into a breadboard.
+    const isBoard = component.isControllerBoard ||
+      (component.category === 'board' && !component.isBreadboard && metadata.mounting !== 'surface');
+    const detail = isBoard && !SIMULATED_BOARDS.includes(component.id) ? 'Wiring only for now' :
+      metadata.mounting === 'breadboard' ? 'Plugs into breadboard' :
+        metadata.mounting === 'surface' ? 'Build on this' :
+          isBoard ? 'Runs your code' : 'Connect with wires';
     return html`
       <div class="component-card" style="--category-accent:${category.accent}"
         draggable="true" tabindex="0"

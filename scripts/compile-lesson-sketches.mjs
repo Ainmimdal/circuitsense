@@ -16,17 +16,18 @@ if (!server) {
     process.exit(1);
 }
 
+// Uno builds also serve the Nano; the Mega gets its own so a swapped board still runs instantly.
 const prebuilt = [];
-for (const code of [DEFAULT_SKETCH, ...listLessons().map(lesson => lesson.code)]) {
+for (const board of ['uno', 'mega']) for (const code of [DEFAULT_SKETCH, ...listLessons().map(lesson => lesson.code)]) {
     const response = await fetch(`${server}/compile`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sketch: code }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sketch: code, board }),
     });
     const result = await response.json();
     if (!result.hex) {
         console.error(`Could not compile:\n${code}\n\n${result.errors || result.error}`);
         process.exit(1);
     }
-    prebuilt.push({ code, hex: result.hex.replace(/\r\n/g, '\n') });
+    prebuilt.push({ ...(board === 'uno' ? {} : { board }), code, hex: result.hex.replace(/\r\n/g, '\n') });
 }
 writeFileSync(new URL('../src/simulation/prebuilt-sketches.json', import.meta.url), `${JSON.stringify(prebuilt, null, 1)}\n`);
 console.log(`Wrote ${prebuilt.length} prebuilt sketches.`);

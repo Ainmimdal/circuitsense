@@ -1,36 +1,36 @@
 import {
-    AVRADC, AVRIOPort, AVRSPI, AVRTimer, AVRTWI, AVRUSART, CPU, PinState, adcConfig, avrInstruction,
-    portBConfig, portCConfig, portDConfig, spiConfig, timer0Config, timer1Config, timer2Config, twiConfig, usart0Config,
+    AVRADC, AVRIOPort, AVRSPI, AVRTimer, AVRTWI, AVRUSART, CPU, PinState, avrInstruction,
 } from 'avr8js';
 
-// Runs a compiled sketch on a simulated ATmega328P (Arduino Uno and Nano).
+import { CHIPS } from './chips.js';
+
+// Runs a compiled sketch on a simulated ATmega328P (Arduino Uno and Nano) or
+// ATmega2560 (Arduino Mega); chips.js describes each chip.
 // It knows nothing about the circuit: it reports what each pin is doing and
 // accepts the voltage on each pin from the outside.
 
 export const CPU_HZ = 16_000_000;
-const FLASH_BYTES = 0x8000;
 // WS2812 timing at 16 MHz: a 1 is HIGH for about 13 cycles, a 0 for about 5; 50 us of LOW ends an update.
 const PIXEL_ONE_CYCLES = 9;
 const PIXEL_RESET_CYCLES = 800;
 
-// Arduino pin name -> [port, bit].
-const PIN_MAP = Object.freeze({
-    ...Object.fromEntries(Array.from({ length: 8 }, (_, bit) => [String(bit), ['D', bit]])),
-    ...Object.fromEntries(Array.from({ length: 6 }, (_, bit) => [String(bit + 8), ['B', bit]])),
-    ...Object.fromEntries(Array.from({ length: 6 }, (_, bit) => [`A${bit}`, ['C', bit]])),
-});
-export const SIMULATED_PINS = Object.freeze(Object.keys(PIN_MAP));
+// Arduino pin name -> [port, bit] on an Uno.
+export const SIMULATED_PINS = Object.freeze(Object.keys(CHIPS.atmega328p.pins));
 
 /** Intel HEX text (what the Arduino compiler produces) to flash bytes. */
-export function parseIntelHex(text, size = FLASH_BYTES) {
+export function parseIntelHex(text, size = CHIPS.atmega328p.flashBytes, boardName = 'an Arduino Uno') {
     const flash = new Uint8Array(size);
+    // Programs over 64 KB (Mega) set the upper address bits with record types 02 and 04.
+    let base = 0;
     for (const line of String(text).split(/\r?\n/)) {
         if (!line.startsWith(':')) continue;
         const count = parseInt(line.slice(1, 3), 16);
-        const address = parseInt(line.slice(3, 7), 16);
         const type = parseInt(line.slice(7, 9), 16);
+        if (type === 2) base = parseInt(line.slice(9, 13), 16) * 16;
+        if (type === 4) base = parseInt(line.slice(9, 13), 16) * 0x10000;
         if (type !== 0) continue;
-        if (address + count > size) throw new RangeError('The program is too big for an Arduino Uno.');
+        const address = base + parseInt(line.slice(3, 7), 16);
+        if (address + count > size) throw new RangeError(`The program is too big for ${boardName}.`);
         for (let index = 0; index < count; index++) {
             flash[address + index] = parseInt(line.slice(9 + index * 2, 11 + index * 2), 16);
         }
@@ -39,22 +39,24 @@ export function parseIntelHex(text, size = FLASH_BYTES) {
 }
 
 export class AvrRunner {
-    constructor(hex, { onSerial = null } = {}) {
-        const flash = parseIntelHex(hex);
-        this.cpu = new CPU(new Uint16Array(flash.buffer));
-        this.ports = {
-            B: new AVRIOPort(this.cpu, portBConfig),
-            C: new AVRIOPort(this.cpu, portCConfig),
-            D: new AVRIOPort(this.cpu, portDConfig),
-        };
-        this.timers = [timer0Config, timer1Config, timer2Config].map(config => new AVRTimer(this.cpu, config));
-        this.adc = new AVRADC(this.cpu, adcConfig);
-        this.usart = new AVRUSART(this.cpu, usart0Config, CPU_HZ);
+    /** `chip` is a key of CHIPS: 'atmega328p' (Uno, Nano) or 'atmega2560' (Mega). */
+    constructor(hex, { onSerial = null, chip = 'atmega328p' } = {}) {
+        const spec = CHIPS[chip];
+        if (!spec) throw new RangeError(`No simulator for the ${chip} chip.`);
+        this.chip = chip;
+        this.pinMap = spec.pins;
+        this.analogChannel = spec.analogChannel;
+        const flash = parseIntelHex(hex, spec.flashBytes, `an ${spec.name}`);
+        this.cpu = new CPU(new Uint16Array(flash.buffer), spec.sramBytes);
+        this.ports = Object.fromEntries(Object.entries(spec.ports).map(([name, config]) => [name, new AVRIOPort(this.cpu, config)]));
+        this.timers = spec.timers.map(config => new AVRTimer(this.cpu, config));
+        this.adc = new AVRADC(this.cpu, spec.adc);
+        this.usart = new AVRUSART(this.cpu, spec.usart, CPU_HZ);
         this.usart.onByteTransmit = byte => onSerial?.(String.fromCharCode(byte));
         // SPI: a byte goes to every device whose chip-select pin is held LOW.
         this.spiDevices = [];
-        this.spi = new AVRSPI(this.cpu, spiConfig, CPU_HZ);
-        const pinIs = (name, wanted) => { const [port, bit] = PIN_MAP[name]; return this.ports[port].pinState(bit) === wanted; };
+        this.spi = new AVRSPI(this.cpu, spec.spi, CPU_HZ);
+        const pinIs = (name, wanted) => { const [port, bit] = this.pinMap[name]; return this.ports[port].pinState(bit) === wanted; };
         this.spi.onTransfer = value => {
             let answer = 0xff;
             for (const { select, command, device } of this.spiDevices) {
@@ -64,7 +66,7 @@ export class AvrRunner {
         };
         // I2C (Wire): bytes go to the device registered at the address; nobody home means no acknowledge.
         this.i2c = new Map();
-        this.twi = new AVRTWI(this.cpu, twiConfig, CPU_HZ);
+        this.twi = new AVRTWI(this.cpu, spec.twi, CPU_HZ);
         let device = null;
         this.twi.eventHandler = {
             start: () => this.twi.completeStart(),
@@ -81,7 +83,7 @@ export class AvrRunner {
             readByte: () => this.twi.completeRead(device ? device.read() : 0xff),
         };
         // Per pin: cycles spent high since the last sample(), plus the last high pulse and the gap between rising edges.
-        this.tracks = Object.fromEntries(SIMULATED_PINS.map(name => [name, { mode: PinState.Input, high: false, since: 0, highCycles: 0, pulse: 0, lastRise: -Infinity, period: 0 }]));
+        this.tracks = Object.fromEntries(Object.keys(this.pinMap).map(name => [name, { mode: PinState.Input, high: false, since: 0, highCycles: 0, pulse: 0, lastRise: -Infinity, period: 0 }]));
         // Set when a pin switches between input, pull-up and output, so the circuit can react before the next read.
         this.modesChanged = false;
         this.sampledAt = 0;
@@ -99,7 +101,7 @@ export class AvrRunner {
 
     #trackPort(portName) {
         const now = this.cpu.cycles;
-        for (const [name, [port, bit]] of Object.entries(PIN_MAP)) {
+        for (const [name, [port, bit]] of Object.entries(this.pinMap)) {
             if (port !== portName) continue;
             const track = this.tracks[name];
             const state = this.ports[port].pinState(bit);
@@ -134,7 +136,7 @@ export class AvrRunner {
     }
 
     drive(name, high) {
-        const [port, bit] = PIN_MAP[name];
+        const [port, bit] = this.pinMap[name];
         this.driven.add(name);
         this.ports[port].setPin(bit, high);
     }
@@ -145,7 +147,7 @@ export class AvrRunner {
 
     /** true or false while the sketch drives the pin, null while it is an input. */
     outputLevel(name) {
-        const [port, bit] = PIN_MAP[name];
+        const [port, bit] = this.pinMap[name];
         const state = this.ports[port].pinState(bit);
         return state === PinState.High ? true : state === PinState.Low ? false : null;
     }
@@ -181,7 +183,7 @@ export class AvrRunner {
     }
 
     #ping(echo) {
-        const [port, bit] = PIN_MAP[echo.echo];
+        const [port, bit] = this.pinMap[echo.echo];
         const micros = value => Math.round(value * CPU_HZ / 1e6);
         this.cpu.addClockEvent(() => {
             this.ports[port].setPin(bit, true);
@@ -217,7 +219,7 @@ export class AvrRunner {
         const now = this.cpu.cycles;
         const elapsed = Math.max(1, now - this.sampledAt);
         const pins = {};
-        for (const [name, [port, bit]] of Object.entries(PIN_MAP)) {
+        for (const [name, [port, bit]] of Object.entries(this.pinMap)) {
             const track = this.tracks[name];
             const state = this.ports[port].pinState(bit);
             const highCycles = track.highCycles + (track.high ? now - Math.max(track.since, this.sampledAt) : 0);
@@ -237,10 +239,11 @@ export class AvrRunner {
 
     /** Apply the voltage the circuit puts on a pin, as a share of 5 V (null = nothing connected). */
     setInput(name, level) {
-        const [port, bit] = PIN_MAP[name] || [];
+        const [port, bit] = this.pinMap[name] || [];
         if (!port || this.driven.has(name)) return;
         this.ports[port].setPin(bit, (level ?? 0) > .5);
-        if (port === 'C') this.adc.channelValues[bit] = (level ?? 0) * 5;
+        const channel = this.analogChannel(name);
+        if (channel !== null) this.adc.channelValues[channel] = (level ?? 0) * 5;
     }
 }
 

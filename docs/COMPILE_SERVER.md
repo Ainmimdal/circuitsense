@@ -19,7 +19,7 @@ The site itself stays static. The only thing that needs a server is turning *edi
 
 ## What is simulated
 
-Arduino Uno and Nano. LED, RGB LED, resistor, push button, slide switch, potentiometer, slide potentiometer, buzzer (with sound), servo, photoresistor module, NTC module and the Serial Monitor. PWM (`analogWrite`), `tone()`, `analogRead`, `INPUT_PULLUP` and the Servo library work because the real compiled program runs.
+Arduino Uno, Nano and Mega (ATmega328P and ATmega2560; `src/simulation/chips.js`). ESP32, RP2040 and the other boards are not simulated: avr8js only emulates AVR chips. LED, RGB LED, resistor, push button, slide switch, potentiometer, slide potentiometer, buzzer (with sound), servo, photoresistor module, NTC module and the Serial Monitor. PWM (`analogWrite`), `tone()`, `analogRead`, `INPUT_PULLUP` and the Servo library work because the real compiled program runs.
 
 Voltages and LED currents come from a small DC solver (`src/simulation/dc-solver.js`, nodal analysis with LEDs as diodes), so resistor values change brightness, dividers read correctly on analog pins and too many LEDs in series stay dark. Capacitors charge and discharge one time step per frame. Limits: Arduino pins are ideal sources with no current limit, and buzzers and servos draw no current. A PWM pin that reaches a capacitor is held at its average voltage, so an RC filter settles at the duty cycle.
 
@@ -27,7 +27,7 @@ I2C parts on A4 (SDA) and A5 (SCL) receive the bytes the program sends (`src/sim
 
 The compile server installs Servo, SD, LiquidCrystal I2C, Adafruit SSD1306, Adafruit ILI9341, Adafruit NeoPixel, RTClib, Adafruit MPU6050, DHT sensor library, IRremote, HX711 and Stepper; `Wire.h` and `SPI.h` are built in.
 
-Parts that work by timing on plain pins live in `src/simulation/pin-devices.js`: the DHT22 answers with the temperature and humidity on its sliders, the IR receiver gets a NEC frame for each key of the remote in the code panel, the HX711 clocks out the weight on its slider, and stepper motors turn 1.8 degrees for each change of their four coil pins (wired straight to the Arduino), or 1.8 degrees for each STEP pulse when they are on the outputs of an A4988 driver (full steps only; ENABLE, SLEEP and RESET are not checked). The relay pulls in above 3.5 V across its coil and moves both poles; the rotary encoder steps its two signals one click at a time. Still without `simulation` metadata: the 8-way DIP switch, the rotary dialer, the bare chips, and boards other than the Uno (the simulator runs an Uno only).
+Parts that work by timing on plain pins live in `src/simulation/pin-devices.js`: the DHT22 answers with the temperature and humidity on its sliders, the IR receiver gets a NEC frame for each key of the remote in the code panel, the HX711 clocks out the weight on its slider, and stepper motors turn 1.8 degrees for each change of their four coil pins (wired straight to the Arduino), or 1.8 degrees for each STEP pulse when they are on the outputs of an A4988 driver (full steps only; ENABLE, SLEEP and RESET are not checked). The relay pulls in above 3.5 V across its coil and moves both poles; the rotary encoder steps its two signals one click at a time. Still without `simulation` metadata: the 8-way DIP switch, the rotary dialer, the bare chips, and boards other than the Uno, Nano and Mega.
 
 To make a new part react, add a `simulation` entry to its definition in `src/component-library.js` using one of the existing kinds (`led`, `rgb-led`, `button`, `switch`, `signal`, `dial`, `buzzer`, `servo`, `resistor`, `light-resistor`, `capacitor`, `diode`, `transistor`, `motor`, `distance`, `led-array`, `keypad`, `pixels`, `i2c`, `spi`, `pin-device`, `relay`, `encoder`). The beginner text and the simulation entries of the compact parts live in `src/part-guide.js`.
 
@@ -35,7 +35,7 @@ To make a new part react, add a `simulation` entry to its definition in `src/com
 
 `server/compile-server/server.mjs` is one Node file with no dependencies. It shells out to `arduino-cli`.
 
-- `POST /compile` with `{"sketch": "..."}` returns `{"hex": "..."}`, or `{"errors": "..."}` with the compiler output when the code has mistakes.
+- `POST /compile` with `{"sketch": "...", "board": "uno"}` (`board` is `uno`, the default, or `mega`) returns `{"hex": "..."}`, or `{"errors": "..."}` with the compiler output when the code has mistakes.
 - `GET /health` returns `{"ok": true}`. The code panel calls it when it opens so a sleeping server starts waking up before the student presses Run.
 - Limits: 64 KB per sketch, one compile at a time, 20 requests a minute per address, 60 s per compile, the last 200 results cached in memory.
 - `ALLOWED_ORIGINS`: comma-separated sites allowed to call it (for example `https://circuitsense.example.workers.dev`). Default `*`.
