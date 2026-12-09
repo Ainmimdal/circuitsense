@@ -8,7 +8,7 @@
 
 import { writeFileSync } from 'node:fs';
 import { listLessons } from '../src/lessons/catalog.js';
-import { DEFAULT_SKETCH } from '../src/simulation/compile.js';
+import { DEFAULT_SKETCH, starterSketch } from '../src/simulation/compile.js';
 
 const server = (process.argv[2] || process.env.VITE_COMPILE_URL || '').replace(/\/$/, '');
 if (!server) {
@@ -18,7 +18,13 @@ if (!server) {
 
 // Uno builds also serve the Nano; the Mega gets its own so a swapped board still runs instantly.
 const prebuilt = [];
-for (const board of ['uno', 'mega']) for (const code of [DEFAULT_SKETCH, ...listLessons().map(lesson => lesson.code)]) {
+// Lesson code numbers its pins the Uno way, which means other pins on the RP2040, so that board
+// gets only its own starter code.
+const builds = [
+    ...['uno', 'mega'].flatMap(board => [DEFAULT_SKETCH, ...listLessons().map(lesson => lesson.code)].map(code => [board, code])),
+    ['nano_rp2040', starterSketch('nano_rp2040')],
+];
+for (const [board, code] of builds) {
     const response = await fetch(`${server}/compile`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sketch: code, board }),
     });

@@ -10,8 +10,11 @@ RUN curl -fsSL "https://downloads.arduino.cc/arduino-cli/arduino-cli_${ARDUINO_C
     | tar -xz -C /usr/local/bin arduino-cli
 
 USER node
-RUN arduino-cli core update-index \
-    && arduino-cli core install arduino:avr@1.8.6 \
+# The Arduino Nano RP2040 Connect builds with the arduino-pico core (rp2040:rp2040).
+RUN arduino-cli config init \
+    && arduino-cli config add board_manager.additional_urls https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json \
+    && arduino-cli core update-index \
+    && arduino-cli core install arduino:avr@1.8.6 rp2040:rp2040@6.5.0 \
     && arduino-cli lib install Servo "LiquidCrystal I2C" "Adafruit SSD1306" RTClib "Adafruit MPU6050" "Adafruit NeoPixel" "Adafruit ILI9341" SD "DHT sensor library" IRremote "HX711 Arduino Library" Stepper
 
 WORKDIR /app

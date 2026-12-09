@@ -11,6 +11,15 @@ import { getLesson } from '../src/lessons/catalog.js';
 import { writeSketch } from '../src/simulation/sketch-writer.js';
 
 // The lesson circuit with its Uno swapped for a Mega; the pin names it uses exist on both.
+function rp2040Version(project) {
+    const board = project.components.find(component => component.definitionId === 'arduino-uno');
+    Object.assign(board, { definitionId: 'nano-rp2040-connect', footprintId: 'free:nano-rp2040-connect' });
+    for (const wire of project.wires) for (const end of [wire.from, wire.to]) {
+        if (end.componentId === board.id && /^\d+$/.test(end.pinId)) end.pinId = `D${end.pinId}`;
+    }
+    return project;
+}
+
 function megaVersion(project) {
     const board = project.components.find(component => component.definitionId === 'arduino-uno');
     Object.assign(board, { definitionId: 'arduino-mega', footprintId: 'free:arduino-mega' });
@@ -214,11 +223,40 @@ void loop() {
 sketches['mega:lcdAndClock'] = sketches.lcdAndClock;
 sketches['mega-written:servo-knob'] = writeSketch(megaVersion(getLesson('servo-knob').build())).code;
 
+// Arduino Nano RP2040 Connect builds (test/simulation-rp2040.test.js). Names starting "rp2040".
+sketches['rp2040:basics'] = `#include <Wire.h>
+volatile int edges = 0;
+void onEdge() { edges++; }
+void setup() {
+  Serial.begin(115200);
+  // Serial is USB here: what is printed before the computer has connected is lost, as on a real board.
+  while (!Serial) delay(10);
+  pinMode(D13, OUTPUT);
+  pinMode(D4, INPUT_PULLUP);
+  analogWrite(D9, 64);
+  analogWrite(D3, 191);
+  pinMode(D2, INPUT);
+  attachInterrupt(digitalPinToInterrupt(D2), onEdge, RISING);
+  Wire.begin();
+  Wire.beginTransmission(0x3C); Wire.write(0x42); byte ack = Wire.endTransmission();
+  Serial.print("rp2040 ok i2c="); Serial.println(ack);
+}
+void loop() {
+  digitalWrite(D13, HIGH); delay(100); digitalWrite(D13, LOW); delay(100);
+  Serial.print("a0="); Serial.print(analogRead(A0));
+  Serial.print(" edges="); Serial.println(edges);
+}`;
+sketches['rp2040:servoAndTone'] = `#include <Servo.h>
+Servo arm;
+void setup() { arm.attach(D9); arm.write(90); tone(D8, 440); }
+void loop() { delay(10); }`;
+sketches['rp2040-written:servo-knob'] = writeSketch(rp2040Version(getLesson('servo-knob').build())).code;
+
 const server = (process.argv[2] || '').replace(/\/$/, '');
 const programs = {};
 for (const [name, sketch] of Object.entries(sketches)) {
     const response = await fetch(`${server}/compile`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sketch, board: name.startsWith('mega') ? 'mega' : 'uno' }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sketch, board: name.startsWith('mega') ? 'mega' : name.startsWith('rp2040') ? 'nano_rp2040' : 'uno' }),
     });
     const result = await response.json();
     if (!result.hex) throw new Error(`${name}: ${result.errors || result.error}`);

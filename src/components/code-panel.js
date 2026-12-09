@@ -1,9 +1,11 @@
 import { LitElement, html, css } from 'lit';
 
 import { physicalCircuitStore } from '../physical/circuit-store.js';
-import { advance, AvrRunner, CPU_HZ } from '../simulation/avr-runner.js';
+import { advance, CPU_HZ } from '../simulation/avr-runner.js';
+import { createRunner } from '../simulation/runners.js';
+import { boardProfile, pinNumberHint, SIMULATED_BOARDS } from '../simulation/simulated-boards.js';
 import { createCircuitSimulation } from '../simulation/circuit-io.js';
-import { compileServerUrl, compileSketch, DEFAULT_SKETCH } from '../simulation/compile.js';
+import { compileServerUrl, compileSketch, starterSketch } from '../simulation/compile.js';
 import { writeSketch } from '../simulation/sketch-writer.js';
 import { faIcon } from '../utils/fa-icons.js';
 import { confirmDialog } from './app-dialogs.js';
@@ -127,7 +129,9 @@ class CodePanel extends LitElement {
     }
 
     get _starter() {
-        return this.lesson?.code || DEFAULT_SKETCH;
+        if (this.lesson?.code) return this.lesson.code;
+        const board = this.store.project.components.find(component => SIMULATED_BOARDS.includes(component.definitionId));
+        return starterSketch(boardProfile(board?.definitionId)?.compileBoard);
     }
 
     // The project carries the sketch; a lesson supplies starter code until the student changes it.
@@ -215,7 +219,9 @@ class CodePanel extends LitElement {
         this._serialBuffer = '';
         this._serial = '';
         try {
-            this._runner = new AvrRunner(result.hex, { chip: circuit.chip, onSerial: text => { if (text !== '\r') this._serialBuffer += text; } });
+            const runner = await createRunner(circuit.chip, result.hex, { onSerial: text => { this._serialBuffer += text.replace(/\r/g, ''); } });
+            if (this._status !== 'building') return;
+            this._runner = runner;
         } catch (error) {
             this._status = 'idle';
             this._notice = error.message;
@@ -225,6 +231,8 @@ class CodePanel extends LitElement {
         this._inputs = circuit.inputs;
         this._values = Object.fromEntries(circuit.inputs.map(input => [input.id, this._values[input.id] ?? input.value]));
         this._status = 'running';
+        // The code runs as written; this only warns about a pin mix-up beginners make on some boards.
+        this._notice = pinNumberHint(circuit.profile, this._code) || '';
         let last = performance.now();
         const frame = now => {
             // After a pause (hidden tab, slow frame) the program resumes instead of racing to catch up.

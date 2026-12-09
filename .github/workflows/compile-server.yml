@@ -30,4 +30,8 @@ jobs:
             -d '{"board":"mega","sketch":"#include <Servo.h>\nServo arm;\nvoid setup() { arm.attach(44); analogWrite(45, 9); Serial.println(analogRead(A15)); }\nvoid loop() {}\n"}')
           echo "$mega" | head -c 200
           echo "$mega" | grep -q '"hex":":10'
+          rp=$(curl -sf -X POST localhost:8787/compile -H 'Content-Type: application/json' \
+            -d '{"board":"nano_rp2040","sketch":"#include <Servo.h>\nServo arm;\nvoid setup() { arm.attach(D9); pinMode(D13, OUTPUT); }\nvoid loop() { digitalWrite(D13, !digitalRead(D13)); delay(500); }\n"}')
+          echo "$rp" | head -c 200
+          echo "$rp" | grep -q '"hex":":020000041000'
           docker stop compile

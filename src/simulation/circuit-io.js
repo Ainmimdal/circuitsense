@@ -28,7 +28,8 @@ const RELAY_COIL_OHMS = 70;
 const ENCODER_PHASES = [[1, 1], [0, 1], [0, 0], [1, 0]];
 const DISTANCE_CM = [2, 400];
 const TRANSISTOR_ON_OHMS = 2;
-const INTERNAL_5V = 'internal-5v';
+// The supply the chip's internal pull-up resistors connect to (5 V or 3.3 V).
+const PULLUP_SUPPLY = 'internal-pullup-supply';
 const SERVO_MIN_MICROS = 544;
 const SERVO_MAX_MICROS = 2400;
 
@@ -65,6 +66,8 @@ export function createCircuitSimulation(project) {
     const resolver = new ConnectivityResolver(project);
     const net = (componentId, pinId) => resolver.graph.find(connectionRefKey(componentPinRef(componentId, pinId)));
     const profile = boardProfile(board.definitionId);
+    // Pins drive and pull up to the chip's own supply: 5 V on AVR boards, 3.3 V on the RP2040.
+    const ioVolts = profile.logicVolts || SUPPLY_VOLTS;
     const boardPins = getBoardPinTable(board.definitionId).pins;
     const supplies = boardPins.flatMap(pin => pin.capabilities.includes('ground') ? [[net(board.id, pin.name), 0]]
         : pin.capabilities.includes('power') ? [[net(board.id, pin.name), pin.name.startsWith('3') ? .66 : 1]] : []);
@@ -183,7 +186,7 @@ export function createCircuitSimulation(project) {
         }
 
         // Supplies and output pins hold their net at a voltage; the first claim wins, ground first.
-        const fixed = new Map([[INTERNAL_5V, SUPPLY_VOLTS]]);
+        const fixed = new Map([[PULLUP_SUPPLY, ioVolts]]);
         const hold = (id, volts) => { if (!fixed.has(root(id))) fixed.set(root(id), volts); };
         for (const [id, share] of supplies) hold(id, share * SUPPLY_VOLTS);
 
@@ -286,9 +289,9 @@ export function createCircuitSimulation(project) {
         }
         for (const pin of outputPins) {
             const level = pins[pin.name].level;
-            hold(pin.net, smoothed.has(pin.name) ? level * SUPPLY_VOLTS : level > 0 ? SUPPLY_VOLTS : 0);
+            hold(pin.net, smoothed.has(pin.name) ? level * ioVolts : level > 0 ? ioVolts : 0);
         }
-        for (const pin of ioPins) if (pins[pin.name]?.pullup) resistors.push({ a: root(pin.net), b: INTERNAL_5V, ohms: PULLUP_OHMS });
+        for (const pin of ioPins) if (pins[pin.name]?.pullup) resistors.push({ a: root(pin.net), b: PULLUP_SUPPLY, ohms: PULLUP_OHMS });
 
         let solved = solveDc({ fixed, resistors, diodes, sources });
         // shortcut: a transistor is a switch that closes fully once base current flows (no gain, no
@@ -402,10 +405,11 @@ export function createCircuitSimulation(project) {
         const pinLevels = {};
         for (const pin of ioPins) if (!pins[pin.name]?.output) {
             const value = volts(pin.net);
-            pinLevels[pin.name] = value == null ? null : value / SUPPLY_VOLTS;
+            // A share of the chip's supply, so a runner reads HIGH above half of it.
+            pinLevels[pin.name] = value == null ? null : value / ioVolts;
         }
         return { components, pinLevels, sound };
     }
 
-    return { boardId: board.definitionId, chip: profile.chip, compileBoard: profile.compileBoard, inputs, echoes, i2c, spi, pinDevices, pixelStrips, parts, evaluate };
+    return { boardId: board.definitionId, chip: profile.chip, compileBoard: profile.compileBoard, profile, inputs, echoes, i2c, spi, pinDevices, pixelStrips, parts, evaluate };
 }

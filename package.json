@@ -25,7 +25,8 @@
         "avr8js": "^0.21.1",
         "codemirror": "^6.0.2",
         "konva": "^9.3.22",
-        "lit": "^3.2.0"
+        "lit": "^3.2.0",
+        "rp2040js": "^1.4.3"
     },
     "devDependencies": {
         "@xmldom/xmldom": "^0.9.12",

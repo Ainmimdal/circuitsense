@@ -12,7 +12,32 @@ import { join } from 'node:path';
 const PORT = Number(process.env.PORT || 8787);
 const ARDUINO_CLI = process.env.ARDUINO_CLI || 'arduino-cli';
 // The boards the in-browser simulator runs (src/simulation/simulated-boards.js).
-const BOARDS = { uno: 'arduino:avr:uno', mega: 'arduino:avr:mega:cpu=atmega2560' };
+const BOARDS = {
+    uno: 'arduino:avr:uno',
+    mega: 'arduino:avr:mega:cpu=atmega2560',
+    nano_rp2040: 'rp2040:rp2040:arduino_nano_connect',
+};
+
+// Flash image (at 0x10000000 on the RP2040) to Intel HEX, so every board's program travels the same way.
+function binToHex(bytes, base) {
+    const record = (type, address, data) => {
+        const fields = [data.length, (address >> 8) & 0xff, address & 0xff, type, ...data];
+        const checksum = -fields.reduce((sum, value) => sum + value, 0) & 0xff;
+        return `:${[...fields, checksum].map(value => value.toString(16).padStart(2, '0').toUpperCase()).join('')}`;
+    };
+    const lines = [];
+    let upper = -1;
+    for (let offset = 0; offset < bytes.length; offset += 16) {
+        const address = base + offset;
+        if (address >>> 16 !== upper) {
+            upper = address >>> 16;
+            lines.push(record(4, 0, [upper >> 8, upper & 0xff]));
+        }
+        lines.push(record(0, address & 0xffff, [...bytes.subarray(offset, offset + 16)]));
+    }
+    lines.push(':00000001FF');
+    return `${lines.join('\n')}\n`;
+}
 // Comma-separated list of sites allowed to call this server, or * for any.
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '*').split(',').map(item => item.trim()).filter(Boolean);
 const MAX_SKETCH_BYTES = 64 * 1024;
@@ -47,7 +72,10 @@ async function compile(sketch, board) {
             const errors = result.stderr.split(sketchDirectory).join('').replace(/[\\/]sketch\.ino/g, 'sketch.ino');
             return { status: 200, body: { errors } };
         }
-        return { status: 200, body: { hex: await readFile(join(directory, 'out', 'sketch.ino.hex'), 'utf8') } };
+        const hex = board === 'nano_rp2040'
+            ? binToHex(await readFile(join(directory, 'out', 'sketch.ino.bin')), 0x10000000)
+            : await readFile(join(directory, 'out', 'sketch.ino.hex'), 'utf8');
+        return { status: 200, body: { hex } };
     } finally {
         await rm(directory, { recursive: true, force: true });
     }
