@@ -101,7 +101,8 @@ const server = createServer(async (request, response) => {
         if (request.method === 'GET' && request.url === '/health') return send(200, { ok: true });
         if (request.method !== 'POST' || request.url !== '/compile') return send(404, { error: 'Not found.' });
         if (origin && !allowed) return send(403, { error: 'This site is not allowed to use the compile server.' });
-        const address = String(request.headers['x-forwarded-for'] || request.socket.remoteAddress).split(',')[0].trim();
+        // The hosting proxy appends the real client address last; earlier entries can be forged.
+        const address = String(request.headers['x-forwarded-for'] || request.socket.remoteAddress).split(',').pop().trim();
         if (rateLimited(address)) return send(429, { error: 'Too many compiles in a minute. Wait a little and try again.' });
 
         let sketch;
