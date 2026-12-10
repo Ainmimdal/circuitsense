@@ -1,7 +1,8 @@
 # Elera compile server: Node plus arduino-cli with the Uno, Mega, RP2040 and ATtiny85 toolchains baked in.
 FROM node:22-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+# python3: the arduino-pico core's build scripts need it.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl python3 \
     && rm -rf /var/lib/apt/lists/*
 
 # Pinned so a rebuild always produces the same compiler.
