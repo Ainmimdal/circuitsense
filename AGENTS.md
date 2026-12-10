@@ -20,17 +20,18 @@ npm run build    # Vite production build
 
 There is no lint or type-check script. Run `npm test`, `npm run build` and `git diff --check` before handing work back. GitHub Actions runs the same test and build on every pull request (`.github/workflows/ci.yml`).
 
-The site is static: `npm run build` output is served by Cloudflare (`wrangler.jsonc`) and there is no backend of our own. Anything that needs a server is new infrastructure and must be documented in `docs/`.
+The site is static: `npm run build` output is served by Cloudflare (`wrangler.jsonc`) and the only server pieces are the optional compile server (`server/compile-server/`) and Supabase. Anything else that needs a server is new infrastructure and must be documented in `docs/`.
 
 ## What actually runs
 
 `src/index.js` loads `src/circuit-app.js`, which uses only the schema-4 physical engine:
 
-- `src/physical/`: the live engine (project model, command store with undo/redo, placement, routing, Auto Wire, Auto Layout, validation, lesson steps).
-- `src/core/`: renderer-independent definitions shared across the app (component geometry, part registry, pin capabilities).
-- `src/components/`: Lit UI. `circuit-canvas.js` hosts the Konva workspace.
-- `src/ai/`: the bring-your-own-key assistant and its tools, which call into `src/physical/`.
-- `src/lessons/catalog.js`: preset lessons (finished circuit, story and Arduino sketch as plain text).
+- `src/physical/`: project model (`model.js`, schema 4), command store with undo/redo and `localStorage` persistence (`circuit-store.js`, `commands.js`), breadboard surfaces and footprints, snap solver (`placement.js`), connectivity, Auto Wire (`automation.js`, `breadboard-auto-wire.js`), Auto Layout (`automation.js`, `direct-layout-v2.js`), routing (`routing.js`, run in a Web Worker) and validation (`validation.js`).
+- `src/components/circuit-canvas.js`: Konva workspace host; Lit owns the rest of the UI.
+- `src/core/`: renderer-independent definitions shared across the app (component geometry, part registry, breadboard topology, pin capabilities, the `planAutoWire` pin planner).
+- `src/ai/`: BYOK agent, provider transports and the tool registry that calls into `src/physical/`.
+- `src/lessons/catalog.js`: preset lessons (finished circuits plus story and sketch). `src/physical/lessons.js` turns any project into checked build steps; `src/components/lesson-guide.js` and `lessons-modal.js` are the UI.
+- `src/simulation/` and `src/components/code-panel.js`: in-app Arduino code. The sketch is compiled to `.hex` (prebuilt for lesson starter code, otherwise by `server/compile-server/`, the only non-static piece) and run on avr8js against the circuit. See `docs/COMPILE_SERVER.md`.
 
 The legacy schema-v2 engine (`src/store.js`, `src/services/*` and related core modules) and its tests were removed on 2026-10-11; the last commit containing it is `a59b779`. Rules proven only there are tracked as `GAP-11` in `docs/ENGINE_CONTRACT.md`; port them into `src/physical/`. `REBUILD_SPEC.md` describes that deleted engine; read it as history, not as a guide to the current code.
 
@@ -54,4 +55,4 @@ Named projects live in IndexedDB on the device. Optional Google sign-in and clou
 
 ## Planned, not built
 
-Share links and read-only public projects, Arduino code generation, BOM export and goal-based circuit generation.
+Share links and read-only public projects, generating Arduino code from a circuit, BOM export and goal-based circuit generation.
