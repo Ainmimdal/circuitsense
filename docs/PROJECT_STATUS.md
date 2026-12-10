@@ -10,7 +10,7 @@ This is the current status source of truth. Engine behavior is governed by [ENGI
 
 | Check | Status |
 | --- | --- |
-| Node test suite (`npm test`) | All 300 passing. |
+| Node test suite (`npm test`) | All 307 passing; CI runs it on every pull request. |
 | Production build (`npm run build`) | Passing. The main chunk is about 650 kB (179 kB gzip) and still triggers Vite's 500 kB warning. Konva, the Wokwi elements, avr8js and Supabase are separate vendor chunks (`vite.config.js`); the code panel with the simulator loads when Code is first opened; the routing worker is its own chunk. |
 | Lint / type check | Not configured |
 | Browser acceptance | Manual only (`GAP-07`). Pointer events cannot be driven reliably into the nested Konva canvas by the current browser harness, so add/move/delete behavior is covered at command and controller level. |
@@ -25,7 +25,7 @@ The **legacy schema-v2 engine** (`src/store.js`, `src/services/*`, `src/componen
 
 ### Editor
 
-- Lit 3 application shell with a Konva workspace (background, board, wire, component and interaction layers). Wokwi or converted-part artwork is drawn in a pointer-transparent DOM layer; Konva owns hit testing.
+- Lit 3 application shell with a Konva workspace (two canvas layers holding board, component, wire, ghost and interaction groups; the dot grid is CSS). Wokwi or converted-part artwork is drawn in a pointer-transparent DOM layer; Konva owns hit testing.
 - Component sidebar over the `@wokwi/elements` catalog, the converted Fritzing parts (`Imported` filter) and user-defined parts from the component builder (`My parts`).
 - Free-space placement, breadboard mounting through the generic snap solver, rotation, selection, multi-select, delete with connected-wire cleanup, pan and zoom.
 - Manual wiring in orthogonal or freestyle mode with optional pitch snap, editable waypoints and segment grips, and per-net inspection.
@@ -121,7 +121,7 @@ Gap definitions and exit conditions live in [ENGINE_CONTRACT.md](ENGINE_CONTRACT
 1. **P1, capacity alternatives:** live Auto Layout offers no proven larger or additional board (`GAP-10`). In practice the board runs out of pins before the breadboard runs out of room, and a failed Auto Wire or Auto Layout now explains that in plain words (`describeAutomationFailure`).
 2. **P1, regression depth:** an automated browser fixture for the mixed circuit (`GAP-07`).
 3. **P1, legacy rule parity:** the unused schema-v2 engine and its tests were removed; port the rules listed in `GAP-11` to the physical engine, each with a regression test.
-4. **P2, performance:** the bundle is split by vendor and the simulator is lazy; the AI assistant and the dialogs could load on first use too.
+4. **P2, performance:** the bundle is split by vendor and the simulator is lazy; the AI assistant and the dialogs could load on first use too. Canvas pan and zoom were profiled and fixed in November 2026 (two Konva canvases instead of six, CSS dot grid, one camera update per frame, no hit testing mid-pan); re-profile if scenes grow past a full breadboard.
 
 For every engine change, name the affected contract rule, add the failing test first, and keep the command mutation boundaries.
 
