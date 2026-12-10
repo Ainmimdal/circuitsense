@@ -18,10 +18,20 @@ void loop() {
   delay(500);
 }`;
 
+// The Nano RP2040 Connect names its pins D2 ... D13; a bare 13 would be another pin of its chip.
+const RP2040_STARTER = DEFAULT_SKETCH.replace('const int LED_PIN = 13;', 'const int LED_PIN = D13;');
+
+// The Franzininho's own LED is on PB1, which its code calls pin 1.
+const FRANZININHO_STARTER = DEFAULT_SKETCH.replace('const int LED_PIN = 13;', 'const int LED_PIN = 1; // PB1');
+
+/** Starter code for a board's compile target ('uno', 'mega', 'nano_rp2040' or 'franzininho'). */
+export const starterSketch = board => ({ nano_rp2040: RP2040_STARTER, franzininho: FRANZININHO_STARTER })[board] || DEFAULT_SKETCH;
+
 const normalise = code => String(code).replace(/\r\n/g, '\n').trim();
 
-export function prebuiltHex(code) {
-    return prebuilt.find(item => normalise(item.code) === normalise(code))?.hex || null;
+/** The ready-made program for `code` on `board` ('uno', 'mega', 'nano_rp2040' or 'franzininho'), or null. Entries without a board are Uno builds. */
+export function prebuiltHex(code, board = 'uno') {
+    return prebuilt.find(item => (item.board || 'uno') === board && normalise(item.code) === normalise(code))?.hex || null;
 }
 
 // Each rule: a compiler message pattern and what to tell a beginner instead.
@@ -37,7 +47,7 @@ const EXPLANATIONS = [
     [/too many arguments to function ['‘][^'’]*?(\w+)\(/, match => `${match[1]}() was given too many values between its brackets.`],
     [/undefined reference to [`'‘](setup|loop)['’]/, match => `Every sketch needs a ${match[1]}() function, even an empty one: void ${match[1]}() { }`],
     [/redefinition of|redeclaration of|conflicting declaration/, () => 'This name is created twice. Each variable or function needs its own name.'],
-    [/([\w.]+\.h): No such file or directory/, match => `The library "${match[1]}" is not available in the simulator. Servo.h is included; check the spelling of the #include line.`],
+    [/([\w.]+\.h): No such file or directory/, match => `The library "${match[1]}" is not available in the simulator. Servo, Wire, SPI, SD, LiquidCrystal_I2C, Adafruit_SSD1306, Adafruit_ILI9341, Adafruit_NeoPixel, RTClib, Adafruit_MPU6050, DHT, IRremote, HX711 and Stepper are; check the spelling of the #include line.`],
     [/missing terminating (["']) character/, match => `Some text is missing its closing quote ${match[1]} on this line.`],
     [/stray ['‘]\\?(\d+|.)['’] in program/, () => 'There is a character on this line that code cannot contain. It often comes from copying text from a web page; retype the quotes and spaces.'],
     [/invalid conversion from ['‘]const char\*['’] to/, () => 'Text in "double quotes" was used where a number or a single character is expected.'],
@@ -81,15 +91,15 @@ export function explainCompileErrors(output) {
 export const compileServerUrl = () => (import.meta.env?.VITE_COMPILE_URL || '').replace(/\/$/, '');
 
 /** Resolves to `{ hex }`, `{ problems }` (mistakes in the code) or `{ unavailable: message }`. */
-export async function compileSketch(code, { server = compileServerUrl(), fetchImpl = globalThis.fetch } = {}) {
-    const ready = prebuiltHex(code);
+export async function compileSketch(code, { board = 'uno', server = compileServerUrl(), fetchImpl = globalThis.fetch } = {}) {
+    const ready = prebuiltHex(code, board);
     if (ready) return { hex: ready };
     if (!server) {
         return { unavailable: 'Changed code needs the compile server, and this copy of Elera does not have one set up. The starter code still runs: press "Starter code" to get it back.' };
     }
     try {
         const response = await fetchImpl(`${server}/compile`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sketch: code }),
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sketch: code, board }),
         });
         const result = await response.json();
         if (result.hex) return { hex: result.hex };
