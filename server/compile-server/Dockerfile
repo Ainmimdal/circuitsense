@@ -10,7 +10,14 @@ ARG ARDUINO_CLI_VERSION=1.1.1
 RUN curl -fsSL "https://downloads.arduino.cc/arduino-cli/arduino-cli_${ARDUINO_CLI_VERSION}_Linux_64bit.tar.gz" \
     | tar -xz -C /usr/local/bin arduino-cli
 
+# Runs as the image's "node" user, which is user ID 1000: the ID Hugging Face Spaces runs containers as.
+# arduino-cli keeps its cores, libraries and downloads under that user's home, set here so they do not
+# depend on what HOME the host passes in. Compiles write to /tmp, which every host leaves writable.
 USER node
+ENV HOME=/home/node \
+    ARDUINO_DIRECTORIES_DATA=/home/node/.arduino15 \
+    ARDUINO_DIRECTORIES_DOWNLOADS=/home/node/.arduino15/staging \
+    ARDUINO_DIRECTORIES_USER=/home/node/Arduino
 # The Arduino Nano RP2040 Connect builds with the arduino-pico core (rp2040:rp2040),
 # the Franzininho (ATtiny85) with ATTinyCore.
 RUN arduino-cli config init \
@@ -23,6 +30,7 @@ RUN arduino-cli config init \
 WORKDIR /app
 COPY --chown=node:node server.mjs .
 
+# Hosts that set PORT (Render, Cloud Run) override this; a Hugging Face Space reads app_port from README.md.
 ENV PORT=8787
 EXPOSE 8787
 CMD ["node", "server.mjs"]
