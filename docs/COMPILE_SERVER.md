@@ -42,18 +42,34 @@ To make a new part react, add a `simulation` entry to its definition in `src/com
 
 It only compiles; it never runs student code. The container holds no secrets. A sketch can `#include` files that exist inside the container, so keep it that way: do not add credentials or mount volumes.
 
-### Hosting choice: Render free web service
+### Hosting choice: Hugging Face Spaces (free CPU)
 
-Cloudflare (where the site lives) cannot run `arduino-cli`, so the compiler needs a container host. **Render's free web service** was chosen because it runs a Dockerfile straight from this repository, costs nothing and needs no credit card. The trade-off is that a free service sleeps after 15 minutes without requests and takes about a minute to wake. Starter code is unaffected (it is prebuilt), and the health ping on opening the panel hides most of the wait.
+Cloudflare (where the site lives) cannot run `arduino-cli`, so the compiler needs a container host. A **Hugging Face Space** with the Docker SDK runs `server/compile-server/Dockerfile` for free with no card: the free "CPU basic" machine has 2 vCPU and 16 GB of memory. A free Space goes to sleep after about 48 hours without visitors and takes a minute or two to wake; starter code is unaffected (it is prebuilt), and the health ping when the Code panel opens starts the wake-up early.
 
-Deploy (once):
+What makes the image fit a Space: `server/compile-server/README.md` starts with the Space settings (`sdk: docker`, `app_port: 8787`), and the image runs as user ID 1000 (the `node` user, the ID Spaces use) with arduino-cli's folders set explicitly under `/home/node`.
 
-1. Sign in at [render.com](https://render.com) with GitHub.
-2. New > Blueprint, pick this repository. Render reads `render.yaml` and creates the `elera-compile` service.
-3. When asked for `ALLOWED_ORIGINS`, enter the site's address (and `http://localhost:5173` if you want local development to use it).
-4. Copy the service URL (like `https://elera-compile.onrender.com`) into `.env.production` as `VITE_COMPILE_URL=...`, commit and let Cloudflare rebuild.
+The Space must be **Public**: the site calls it straight from the student's browser, and a private Space only answers people signed in to Hugging Face. Public here means anyone can call `/compile`; the container holds no secrets, and `ALLOWED_ORIGINS` plus the rate limit keep other sites off it.
 
-If the wake-up delay hurts (for example during a user study), either open the Code panel a minute before the session, or move the same Dockerfile to Google Cloud Run (free allowance, wakes in seconds, but needs a billing account) or a paid Render instance (about 7 USD a month, never sleeps). Nothing in the app changes except `VITE_COMPILE_URL`.
+Deploy (once, about 15 minutes, most of it waiting for the first build):
+
+1. **Make an account.** Go to [huggingface.co/join](https://huggingface.co/join), sign up with an email and a password, and click the link in the confirmation email. No card is asked for.
+2. **Make the Space.** Click your picture (top right) > **New Space**, or open [huggingface.co/new-space](https://huggingface.co/new-space). Fill in:
+   - Space name: `elera-compile`
+   - License: leave empty or pick MIT
+   - Select the Space SDK: **Docker**, then the **Blank** template
+   - Space hardware: **CPU basic, FREE**
+   - Visibility: **Public**
+
+   Click **Create Space**. You land on an empty Space page.
+3. **Upload the three server files.** On the Space page open the **Files** tab > **+ Contribute** > **Upload files**. From this repository's `server/compile-server/` folder drag in `Dockerfile`, `server.mjs` and `README.md` (the README replaces the one the Space made, which is what you want). Click **Commit changes to main**.
+4. **Set the allowed site.** Open the Space's **Settings** tab, scroll to **Variables and secrets**, click **New variable** (not "New secret"), name it `ALLOWED_ORIGINS` and give it the site's address, for example `https://circuitsense.example.workers.dev`. No slash at the end. To also use it from local development, add it after a comma: `https://circuitsense.example.workers.dev,http://localhost:5173`. Saving restarts the Space.
+5. **Wait for the build.** Go back to the **App** tab. The badge next to the name says *Building* while it installs the Arduino compilers (5 to 10 minutes the first time), then *Running*. If it says *Build error* or *Runtime error*, the **Logs** button shows why.
+6. **Find the address.** The Space's own address is `https://<your-username>-elera-compile.hf.space` (the menu with three dots > **Embed this Space** shows it as "Direct URL"). Open `https://<your-username>-elera-compile.hf.space/health` in a browser: it should show `{"ok":true}`.
+7. **Point the site at it.** Add `VITE_COMPILE_URL=https://<your-username>-elera-compile.hf.space` to `.env.production` in this repository, commit and push. Cloudflare rebuilds the site with it. Do not set it in the Cloudflare dashboard; `.env.production` is the one place.
+
+When `server.mjs` or the `Dockerfile` changes later, upload the changed file to the Space the same way (step 3); the Space rebuilds by itself.
+
+If the sleep after two quiet days hurts (for example during a user study), open the Code panel a few minutes before the session, or move the same Dockerfile to a host that never sleeps (Google Cloud Run, a paid Space or a paid Render instance). Nothing in the app changes except `VITE_COMPILE_URL`.
 
 ### Run it locally
 
