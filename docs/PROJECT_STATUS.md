@@ -50,6 +50,12 @@ The **legacy schema-v2 engine** (`src/store.js`, `src/services/*`, `src/componen
 - A resistor, photoresistor or ceramic capacitor counts either way round in a lesson, and wires to its legs follow.
 - `test/lessons.test.js` checks that every lesson is a valid circuit whose footprints match their holes, that Show me completes every step, and that hints name the right leg and column.
 
+### First-run tour
+
+- A five-step tour (`src/components/onboarding-tour.js`, steps and demo geometry in `src/onboarding/tour.js`) opens once on a first visit with an empty canvas: placing parts, Auto Wire, telling tidy wires from messy ones, guided lessons, and running code. Each step animates a real Uno, half breadboard, LED and resistor; nothing advances on its own.
+- It can be skipped at any point (Skip tour, the close button, Esc or a click outside) and never opens again on its own (`elera_tour_seen` in `localStorage`). The help button beside Preferences, and Quick tour in the More menu, replay it. It does not open over a share link or a canvas that already has parts.
+- With `prefers-reduced-motion` each step shows its finished picture without movement. The messy-or-tidy step has a Messy / Tidy switch so the student can compare at their own pace; crossings and wires over a part are found by `polylineCrossings` and `polylineCrossesRect`, and `test/onboarding.test.js` checks the tidy routes have none.
+
 ### Parts library
 
 - Every built-in part has a one-line description and a beginner note (`src/part-guide.js`); cards say how the part connects ("Plugs into breadboard", "Connect with wires", "Runs your code") and frame the artwork by its drawn size.
