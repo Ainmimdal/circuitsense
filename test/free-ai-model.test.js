@@ -1,0 +1,98 @@
+// The free built-in AI model: the browser sends no key, and the site's Worker relays the
+// request to Groq with its own secret key, limits each visitor and falls back between models.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import worker, { FREE_AI_MODELS, handleAiRequest } from '../worker/index.js';
+
+const SITE = 'https://elera.example';
+const toolAnswer = () => Response.json({
+    choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'place_parts', arguments: '{}' } }] } }],
+});
+
+// A stand-in for Groq that records what it was sent.
+function fakeGroq(answer = toolAnswer) {
+    const calls = [];
+    const fetchImpl = async (url, options) => {
+        const body = JSON.parse(options.body);
+        calls.push({ url, authorization: options.headers.Authorization, body });
+        return answer(body);
+    };
+    return { calls, fetchImpl };
+}
+
+const ask = (body, { origin = SITE, ip = '1.2.3.4' } = {}) => new Request(`${SITE}/api/ai/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: origin, 'cf-connecting-ip': ip },
+    body: JSON.stringify(body),
+});
+const messages = [{ role: 'user', content: 'build an LED on pin 9' }];
+
+test('the assistant reaches the free model with no key, and the key stays in the Worker', async () => {
+    process.env.VITE_FREE_AI_URL = `${SITE}/api/ai`;
+    const { loadAiSettings } = await import('../src/ai/config.js');
+    const { requestChatCompletion } = await import('../src/ai/providers.js');
+    const settings = loadAiSettings({ local: null, session: null });
+    assert.equal(settings.provider, 'free');
+
+    const groq = fakeGroq();
+    const env = { GROQ_API_KEY: 'worker-secret' };
+    const browserFetch = async (url, options) => {
+        assert.equal(options.headers.Authorization, undefined, 'the browser sends no key');
+        return handleAiRequest(new Request(url, { ...options, headers: { ...options.headers, Origin: SITE } }), env, groq.fetchImpl);
+    };
+    const tools = [{ type: 'function', function: { name: 'place_parts', description: 'Place parts', parameters: { type: 'object' } } }];
+    const result = await requestChatCompletion(settings, { messages, tools, fetchImpl: browserFetch });
+
+    assert.equal(result.message.tool_calls[0].function.name, 'place_parts');
+    assert.equal(groq.calls[0].url, 'https://api.groq.com/openai/v1/chat/completions');
+    assert.equal(groq.calls[0].authorization, 'Bearer worker-secret');
+    assert.equal(groq.calls[0].body.model, FREE_AI_MODELS[0]);
+    assert.equal(groq.calls[0].body.tools[0].function.name, 'place_parts');
+});
+
+test('the relay refuses other sites, keeps to its own models and limits each visitor', async () => {
+    const groq = fakeGroq();
+    const env = { GROQ_API_KEY: 'k', AI_REQUESTS_PER_MINUTE: '2' };
+    assert.equal((await handleAiRequest(ask({ messages }, { origin: 'https://someone-else.example', ip: '9.9.9.1' }), env, groq.fetchImpl)).status, 403);
+
+    assert.equal((await handleAiRequest(ask({ messages, model: 'expensive/model', max_tokens: 999999 }, { ip: '9.9.9.2' }), env, groq.fetchImpl)).status, 200);
+    assert.equal(groq.calls.at(-1).body.model, FREE_AI_MODELS[0]);
+    assert.equal(groq.calls.at(-1).body.max_tokens, 4096);
+    assert.equal((await handleAiRequest(ask({ messages }, { ip: '9.9.9.2' }), env, groq.fetchImpl)).status, 200);
+    const limited = await handleAiRequest(ask({ messages }, { ip: '9.9.9.2' }), env, groq.fetchImpl);
+    assert.equal(limited.status, 429);
+    assert.match((await limited.json()).error.message, /Wait a minute/);
+    // Another visitor is not affected.
+    assert.equal((await handleAiRequest(ask({ messages }, { ip: '9.9.9.3' }), env, groq.fetchImpl)).status, 200);
+});
+
+test('the Cloudflare rate-limit binding decides when it is present', async () => {
+    const env = { GROQ_API_KEY: 'k', AI_RATE_LIMIT: { limit: async ({ key }) => ({ success: key !== '6.6.6.6' }) } };
+    const groq = fakeGroq();
+    assert.equal((await handleAiRequest(ask({ messages }, { ip: '6.6.6.6' }), env, groq.fetchImpl)).status, 429);
+    assert.equal(groq.calls.length, 0);
+});
+
+test('when Groq rate-limits one model, the next model answers', async () => {
+    const groq = fakeGroq(body => body.model === FREE_AI_MODELS[0]
+        ? Response.json({ error: { message: 'rate limited' } }, { status: 429 })
+        : toolAnswer());
+    const response = await handleAiRequest(ask({ messages }, { ip: '5.5.5.5' }), { GROQ_API_KEY: 'k' }, groq.fetchImpl);
+    assert.equal(response.status, 200);
+    assert.deepEqual(groq.calls.map(call => call.body.model), FREE_AI_MODELS.slice(0, 2));
+});
+
+test('without the Groq secret the relay says the free model is not set up', async () => {
+    const response = await handleAiRequest(ask({ messages }, { ip: '4.4.4.4' }), {}, fakeGroq().fetchImpl);
+    assert.equal(response.status, 503);
+    assert.match((await response.json()).error.message, /own API key/);
+});
+
+test('everything outside /api/ai is the static site', async () => {
+    const served = [];
+    const env = { ASSETS: { fetch: async request => { served.push(new URL(request.url).pathname); return new Response('site'); } } };
+    assert.equal(await (await worker.fetch(new Request(`${SITE}/lessons`), env)).text(), 'site');
+    assert.deepEqual(served, ['/lessons']);
+    assert.equal((await worker.fetch(new Request(`${SITE}/api/ai/models`), env)).status, 200);
+});

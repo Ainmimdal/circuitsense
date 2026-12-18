@@ -1,4 +1,4 @@
-import { chatCompletionsUrl, modelsUrl, normalizeAiSettings, providerBaseUrl, providerDefinition } from './config.js';
+import { chatCompletionsUrl, modelsUrl, normalizeAiSettings, providerBaseUrl, providerDefinition, providerIsKeyless } from './config.js';
 
 export class AiProviderError extends Error {
     constructor(message, { status = 0, code = 'AI_PROVIDER_ERROR', details = null } = {}) {
@@ -368,7 +368,7 @@ export async function listProviderModels(settings, {
     }
 
     const headers = { 'Accept': 'application/json' };
-    if (normalized.apiKey) headers.Authorization = `Bearer ${normalized.apiKey}`;
+    if (normalized.apiKey && !providerIsKeyless(normalized.provider)) headers.Authorization = `Bearer ${normalized.apiKey}`;
 
     let response;
     try {
@@ -413,7 +413,8 @@ export async function requestChatCompletion(settings, {
     sessionId = '',
 } = {}) {
     const normalized = normalizeAiSettings(settings);
-    if (!normalized.apiKey) throw new AiProviderError('Add an API key in AI settings.', { code: 'MISSING_API_KEY' });
+    const keyless = providerIsKeyless(normalized.provider);
+    if (!keyless && !normalized.apiKey) throw new AiProviderError('Add an API key in AI settings.', { code: 'MISSING_API_KEY' });
     if (!normalized.model) throw new AiProviderError('Choose a model in AI settings.', { code: 'MISSING_MODEL' });
     if (typeof fetchImpl !== 'function') throw new AiProviderError('This browser cannot make provider requests.', { code: 'FETCH_UNAVAILABLE' });
 
@@ -451,13 +452,14 @@ export async function requestChatCompletion(settings, {
         body.tool_choice = 'auto';
     }
     if (normalized.provider === 'openrouter' && sessionId) body.session_id = sessionId;
+    if (keyless) body.reasoning_effort = { fast: 'low', deep: 'high' }[normalized.reasoning] || 'medium';
 
     let response;
     try {
         response = await fetchImpl(chatCompletionsUrl(normalized), {
             method: 'POST',
             headers: {
-                'Authorization': `Bearer ${normalized.apiKey}`,
+                ...(keyless ? {} : { 'Authorization': `Bearer ${normalized.apiKey}` }),
                 'Content-Type': 'application/json',
             },
             body: JSON.stringify(body),

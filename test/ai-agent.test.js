@@ -5,6 +5,7 @@ import { buildEleraProjectContext, buildEleraSystemPrompt, EleraAiAgent } from '
 import {
     AI_KEY_SESSION_STORAGE_KEY,
     AI_SETTINGS_STORAGE_KEY,
+    aiSettingsReady,
     chatCompletionsUrl,
     loadAiSettings,
     modelsUrl,
@@ -108,6 +109,29 @@ test('Gemini model discovery accepts chat models from native and OpenAI-compatib
         { name: 'models/gemini-3.7-flash', displayName: 'Gemini 3.7 Flash' },
         { name: 'models/gemini-embedding-001', displayName: 'Gemini Embedding' },
     ] }), [{ id: 'gemini-3.7-flash', label: 'Gemini 3.7 Flash' }]);
+});
+
+test('a new student gets the free built-in model, which needs no key', () => {
+    const settings = loadAiSettings({ local: new MemoryStorage(), session: new MemoryStorage() });
+    assert.equal(settings.provider, 'free');
+    assert.equal(settings.apiKey, '');
+    assert.equal(aiSettingsReady(settings), true);
+    assert.equal(aiSettingsReady({ provider: 'deepseek', apiKey: '' }), false);
+});
+
+test('settings saved before the free model move to it unless the tab has a key', () => {
+    const local = new MemoryStorage();
+    local.setItem(AI_SETTINGS_STORAGE_KEY, JSON.stringify({ provider: 'deepseek', model: 'deepseek-v4-flash' }));
+    assert.equal(loadAiSettings({ local, session: new MemoryStorage() }).provider, 'free');
+
+    const withKey = new MemoryStorage();
+    withKey.setItem(AI_KEY_SESSION_STORAGE_KEY, 'my-key');
+    assert.equal(loadAiSettings({ local, session: withKey }).provider, 'deepseek');
+
+    // A provider chosen after the free model existed stays chosen.
+    const chosen = new MemoryStorage();
+    saveAiSettings({ provider: 'openai', model: 'gpt-5.6-luna' }, { local: chosen, session: new MemoryStorage() });
+    assert.equal(loadAiSettings({ local: chosen, session: new MemoryStorage() }).provider, 'openai');
 });
 
 test('provider adapter sends OpenAI-compatible tool calls without exposing configuration fields', async () => {
