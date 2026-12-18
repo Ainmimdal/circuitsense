@@ -6,7 +6,7 @@
 #     | bash -s -- https://your-site.workers.dev [region]
 #
 # The first argument becomes ALLOWED_ORIGINS (comma-separate several sites).
-# The region defaults to southeastasia. Run it again after the image changes
+# The region defaults to southeastasia; the live app is in malaysiawest (Azure for Students allows only a few regions). Run it again after the image changes
 # to start the new image. See docs/COMPILE_SERVER.md.
 set -euo pipefail
 
