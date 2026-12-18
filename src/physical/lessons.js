@@ -138,13 +138,65 @@ function isTurnedRound(target, current, surfaces, want, have) {
         && Boolean(surface) && misplacedLegs(target, current, surface, want, have, true).length === 0;
 }
 
+function stripKey(surfaceId, group) {
+    return `${surfaceId}|${group}`;
+}
+
+// Whether any leg of a part other than `exceptId` sits in this strip.
+function partLegIn(project, surfaceId, group, exceptId) {
+    return (project.components || []).some(component => component.id !== exceptId
+        && component.placement?.type === 'surface' && component.placement.surfaceId === surfaceId
+        && Object.values(component.placement.bindings || {}).some(holeId => holeGroup(project, surfaceId, holeId) === group));
+}
+
+function wireEndIn(project, surfaceId, group) {
+    return (project.wires || []).some(wire => [wire.from, wire.to].some(ref => ref?.type === 'surface-hole'
+        && ref.surfaceId === surfaceId && holeGroup(project, surfaceId, ref.holeId) === group));
+}
+
+function rotationOf(placement) {
+    return (((Number(placement?.rotation) || 0) % 360) + 360) % 360;
+}
+
+// A part mounted at another angle than the target (an LED pointing up rather
+// than down) still counts when it is electrically the same: at least one leg
+// stays in its own strip, legs share a strip only where the target's do, and
+// each leg that moved left a strip no other part uses for a terminal strip the
+// lesson leaves empty, so the wires the lesson adds there can follow it.
+// Returns the moved strips (target strip key to the student's strip), or null.
+function movedStrips(target, current, surfaces, want, have) {
+    if (want.placement?.type !== 'surface' || have.placement?.type !== 'surface') return null;
+    if (rotationOf(want.placement) === rotationOf(have.placement)) return null;
+    const surface = surfaces.get(want.placement.surfaceId);
+    if (!surface || have.placement.surfaceId !== surface.id) return null;
+    const wantSurface = target.surfaces.find(item => item.id === want.placement.surfaceId);
+    const legs = Object.entries(want.placement.bindings || {}).map(([pinId, holeId]) => ({
+        want: getSurfaceDefinition(wantSurface)?.getHole(holeId),
+        have: getSurfaceDefinition(surface)?.getHole(have.placement.bindings?.[pinId]),
+    }));
+    if (!legs.length || legs.some(leg => !leg.want || !leg.have)) return null;
+    const sameStrip = (a, b, side) => a[side].electricalGroup === b[side].electricalGroup;
+    if (legs.some(a => legs.some(b => sameStrip(a, b, 'want') !== sameStrip(a, b, 'have')))) return null;
+    const moved = legs.filter(leg => leg.want.electricalGroup !== leg.have.electricalGroup);
+    if (moved.length === legs.length) return null;
+    const fits = moved.every(leg => leg.want.zone === 'terminal' && leg.have.zone === 'terminal'
+        && !partLegIn(target, wantSurface.id, leg.want.electricalGroup, want.id)
+        && !partLegIn(target, wantSurface.id, leg.have.electricalGroup, null)
+        && !wireEndIn(target, wantSurface.id, leg.have.electricalGroup)
+        && !partLegIn(current, surface.id, leg.have.electricalGroup, have.id));
+    if (!fits) return null;
+    return new Map(moved.map(leg => [stripKey(wantSurface.id, leg.want.electricalGroup), leg.have.electricalGroup]));
+}
+
 // A part counts when it sits in the same breadboard strips as the target,
-// so any hole of the right strip is accepted.
+// so any hole of the right strip is accepted. A part turned to another angle
+// counts too when its legs still connect the same way (see movedStrips).
 function inRightStrips(target, current, surfaces, want, have) {
     if (want.placement?.type !== 'surface') return true;
     const surface = surfaces.get(want.placement.surfaceId);
     if (!surface || have.placement?.type !== 'surface' || have.placement.surfaceId !== surface.id) return false;
-    return misplacedLegs(target, current, surface, want, have).length === 0 || isTurnedRound(target, current, surfaces, want, have);
+    return misplacedLegs(target, current, surface, want, have).length === 0 || isTurnedRound(target, current, surfaces, want, have)
+        || movedStrips(target, current, surfaces, want, have) !== null;
 }
 
 // Works on any build: the student's parts and breadboards are matched to the
@@ -156,17 +208,49 @@ export function matchLessonBuild(target, current) {
     // Target parts the student mounted the other way round, so wires to their legs follow.
     const turned = new Map((target.components || []).filter(want => components.has(want.id)
         && isTurnedRound(target, current, surfaces, want, components.get(want.id))).map(want => [want.id, want]));
-    return { surfaces, components, turned, resolver: new ConnectivityResolver(current) };
+    // Strips a part turned to another angle moved its legs to, so wires to those strips follow.
+    const strips = new Map();
+    for (const want of target.components || []) {
+        const have = components.get(want.id);
+        const surface = want.placement?.type === 'surface' && surfaces.get(want.placement.surfaceId);
+        if (!have || !surface || misplacedLegs(target, current, surface, want, have).length === 0 || turned.has(want.id)) continue;
+        for (const [key, group] of movedStrips(target, current, surfaces, want, have) || []) strips.set(key, group);
+    }
+    return { surfaces, components, turned, strips, resolver: new ConnectivityResolver(current) };
+}
+
+// The hole of the student's strip that stands in for a target hole: the same
+// row where the strip has one.
+function movedHole(surface, holeId, group) {
+    const definition = getSurfaceDefinition(surface);
+    const holes = definition.getGroupHoles(group);
+    const row = definition.getHole(holeId)?.row;
+    return holes.find(id => definition.getHole(id).row === row) || holes[0];
 }
 
 function translateRef(ref, match) {
     if (ref?.type === 'surface-hole') {
         const surface = match.surfaces.get(ref.surfaceId);
-        return surface ? surfaceHoleRef(surface.id, ref.holeId) : null;
+        if (!surface) return null;
+        const group = getSurfaceDefinition(surface)?.getHole(ref.holeId)?.electricalGroup;
+        const moved = match.strips?.get(stripKey(ref.surfaceId, group));
+        return surfaceHoleRef(surface.id, moved ? movedHole(surface, ref.holeId, moved) : ref.holeId);
     }
     const component = match.components.get(ref?.componentId);
     const turned = match.turned?.get(ref.componentId);
     return component ? componentPinRef(component.id, turned ? legFor(turned, ref.pinId, true) : ref.pinId) : null;
+}
+
+// The step's title for the student's build: when a part turned to another
+// angle moved a strip this wire uses, the title names the strip the student has.
+export function lessonStepTitle(step, target, current, match = matchLessonBuild(target, current)) {
+    if (step.kind !== 'wire' || !match.strips?.size) return step.title;
+    const wire = target.wires.find(item => item.id === step.id);
+    const ends = [wire?.from, wire?.to];
+    const moved = ends.some(ref => ref?.type === 'surface-hole'
+        && match.strips.has(stripKey(ref.surfaceId, holeGroup(target, ref.surfaceId, ref.holeId))));
+    const [from, to] = ends.map(ref => translateRef(ref, match));
+    return moved && from && to ? `Wire ${refLabel(current, from)} to ${refLabel(current, to)}` : step.title;
 }
 
 export function isLessonStepComplete(step, target, current, match = matchLessonBuild(target, current)) {

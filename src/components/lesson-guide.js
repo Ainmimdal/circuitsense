@@ -3,7 +3,7 @@ import { keyed } from 'lit/directives/keyed.js';
 import { physicalCircuitStore } from '../physical/circuit-store.js';
 import {
     buildLessonSteps, isLessonStepComplete, lessonStepBounds, lessonStepGhost, lessonStepHint, lessonStepMutation, lessonStepNote,
-    matchLessonBuild,
+    lessonStepTitle, matchLessonBuild,
 } from '../physical/lessons.js';
 import { validatePhysicalProject } from '../physical/validation.js';
 import { getComponentDef } from '../component-library.js';
@@ -22,7 +22,7 @@ const CODE_TOKENS = /(\/\/.*$)|("(?:[^"\\]|\\.)*")|\b(void|int|const|if|else|for
 // What to physically do for each kind of step; the guide checks the result by itself.
 const HOW_TO = {
     surface: 'Drag a breadboard from the Parts library onto the canvas.',
-    component: 'Find it in the Parts library (already searched for you) and drag it onto the glowing outline.',
+    component: 'Find it in the Parts library (already searched for you) and drag it onto the glowing outline. Facing another way is fine if its legs still connect the same.',
     wire: 'Click one glowing end, then click the other. The wire draws itself.',
 };
 
@@ -415,6 +415,11 @@ class LessonGuide extends LitElement {
         this._goTo(this._firstOpen());
     }
 
+    // A wire to a strip the student's turned part moved names the strip they have.
+    _title(step) {
+        return this._match ? lessonStepTitle(step, this.session.target, physicalCircuitStore.project, this._match) : step.title;
+    }
+
     _back() {
         this._goTo(this._cursor - 1);
     }
@@ -487,7 +492,7 @@ class LessonGuide extends LitElement {
                 ${keyed(step.id, html`<div class="card ${done ? 'success' : ''}">
                     <span class="kind"><span class="dot" style=${step.color ? `--dot:${step.color}` : ''}></span>${KIND_LABELS[kind]}</span>
                     ${done ? html`<span class="done-mark" aria-label="Done">${faIcon(skipped ? 'forward' : 'check')}</span>` : ''}
-                    <h3>${step.title}</h3>
+                    <h3>${this._title(step)}</h3>
                     <p class="note">${note}</p>
                     ${this._hint && !done ? html`<div class="hint" role="status">${faIcon('lightbulb')}<span>${this._hint}</span></div>` : ''}
                     ${done
@@ -500,7 +505,7 @@ class LessonGuide extends LitElement {
                 ${this._showAll ? html`<ol>${this._steps.map((item, index) => html`
                     <li class="${this._done[index] ? 'done' : ''} ${index === this._cursor ? 'current' : ''}">
                         <button @click=${() => this._goTo(index)}>
-                            <span class="tick">${this._done[index] ? faIcon('check') : ''}</span>${item.title}
+                            <span class="tick">${this._done[index] ? faIcon('check') : ''}</span>${this._title(item)}
                         </button>
                     </li>`)}</ol>` : ''}
             </div>
@@ -558,7 +563,7 @@ class LessonGuide extends LitElement {
                 </button>
                 ${this._showAll ? html`<ol>${this._steps.map((item, index) => html`
                     <li class="${this._done[index] ? 'done' : ''}"><button @click=${() => this._goTo(index)}>
-                        <span class="tick">${this._done[index] ? faIcon('check') : ''}</span>${item.title}</button></li>`)}</ol>` : ''}
+                        <span class="tick">${this._done[index] ? faIcon('check') : ''}</span>${this._title(item)}</button></li>`)}</ol>` : ''}
             </div>
             <footer>
                 <button class="btn wide" @click=${() => this.dispatchEvent(new CustomEvent('pick-lesson'))}>${faIcon('graduation')} Next lesson</button>
@@ -585,7 +590,7 @@ class LessonGuide extends LitElement {
                 ${this._cursor >= 0 ? html`
                     <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax=${total} aria-valuenow=${doneCount}>
                         ${this._steps.map((step, index) => html`<button class="seg ${this._done[index] ? (this._skipped.has(step.id) ? 'skipped' : 'done') : ''} ${index === this._cursor ? 'current' : ''}"
-                            title=${step.title} aria-label=${`Step ${index + 1}: ${step.title}`} @click=${() => this._goTo(index)}></button>`)}
+                            title=${this._title(step)} aria-label=${`Step ${index + 1}: ${this._title(step)}`} @click=${() => this._goTo(index)}></button>`)}
                     </div>
                     <div class="count">
                         <span>${finished ? 'All steps complete' : `Step ${this._cursor + 1} of ${total}`}</span>
