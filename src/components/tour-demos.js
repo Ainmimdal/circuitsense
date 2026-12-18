@@ -159,7 +159,7 @@ function selectDemo(still) {
     `;
 }
 
-// Hold the scroll wheel down and drag: the whole board slides with the mouse.
+// Hold Space and drag: the whole board slides with the pointer.
 function panDemo(still) {
     const times = '0;0.15;0.5;0.65;1';
     const holes = [];
@@ -175,10 +175,13 @@ function panDemo(still) {
         </g>
         <g transform="translate(210 46)">
             ${move(still, '210 46;210 46;150 56;150 56;210 46', times)}
-            <rect class="mouse" x="0" y="0" width="22" height="32" rx="11"></rect>
-            <rect class="wheel" x="9" y="5" width="4" height="9" rx="2"></rect>
+            <path class="cursor" d="M0 0 L0 13 L3.6 9.6 L6.2 15 L8.4 14 L5.8 8.8 L10.4 8.8 Z"></path>
         </g>
-        <text class="caption" x="132" y="104" text-anchor="middle">hold the wheel · drag</text>
+        <g class="key" transform="translate(16 82)">
+            <rect width="44" height="16" rx="3"></rect><text x="22" y="12" text-anchor="middle">Space</text>
+            ${anim(still, 'opacity', '0.35;1;1;1;0.35', times)}
+        </g>
+        <text class="caption" x="150" y="104" text-anchor="middle">hold Space · drag</text>
     `;
 }
 
@@ -216,6 +219,4 @@ export const tourDemoStyles = css`
   .demo .key rect { fill: var(--panel); stroke: var(--panel-border); stroke-width: 1; }
   .demo .board { fill: #e9e4d8; stroke: #bdb6a4; stroke-width: 1; }
   .demo .hole { fill: #6d675a; }
-  .demo .mouse { fill: var(--panel); stroke: var(--text-muted, var(--text)); stroke-width: 1.5; }
-  .demo .wheel { fill: var(--accent); }
 `;

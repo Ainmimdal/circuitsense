@@ -26,6 +26,7 @@ import { WIRE_COLOR_CHOICES } from '../physical/wire-colors.js';
 import { lessonBounds } from '../physical/lessons.js';
 import { faIcon } from '../utils/fa-icons.js';
 import { firstRunHint, LIBRARY_RAIL_MEDIA } from '../core/first-run-hint.js';
+import { hasMovedEnough, panCamera, pinchCamera, spaceCanPan } from '../editor/canvas-gestures.js';
 
 const CAMERA = Object.freeze({ pixelsPerMillimetre: 5.2, minZoom: 0.42, maxZoom: 2.5 });
 const CSS_PIXELS_PER_INCH = 96;
@@ -512,6 +513,8 @@ class CircuitCanvas extends LitElement {
         this._selectedSurfaceId = null;
         this._lastPointerWorld = { x: 0, y: 0 };
         this._panning = null;
+        this._pinch = null;
+        this._spaceHeld = false;
         this._marquee = null;
         this._groupDrag = null;
         this._netHoverRef = null;
@@ -556,13 +559,17 @@ class CircuitCanvas extends LitElement {
         };
         this._keyHandler = event => this._onKeyDown(event);
         this._keyUpHandler = event => {
+            if (event.code === 'Space') this._setSpaceHeld(false);
             if (event.key === 'Alt') {
                 // Stops Firefox on Windows from focusing its menu bar after an Alt trace.
                 event.preventDefault();
                 this._setAltHeld(false);
             }
         };
-        this._blurHandler = () => this._setAltHeld(false);
+        this._blurHandler = () => {
+            this._setAltHeld(false);
+            this._setSpaceHeld(false);
+        };
         this._physicalAddHandler = event => this._quickAddPhysical(event.detail?.componentId);
         this._physicalSelectHandler = event => {
             const componentId = event.detail?.componentId;
@@ -676,6 +683,7 @@ class CircuitCanvas extends LitElement {
             [mouse('mouseLeft', 'bend'), 'While wiring, click anywhere to add a bend'],
             [mouse('mouseLeft', 'empty'), 'Drag to box-select'],
             [mouse('mouseWheel'), 'Zoom in and out'],
+            [keys('Space'), 'Hold and drag to pan'],
             [keys('Shift'), 'Hold to add to selection'],
             [keys('R'), 'Rotate selected part'],
             [keys('Del'), 'Delete selection'],
@@ -878,6 +886,12 @@ class CircuitCanvas extends LitElement {
         this.stage.on('mousemove touchmove', event => this._onStageMove(event));
         this.stage.on('mousedown touchstart', event => this._onStageDown(event));
         this.stage.on('mouseup touchend', event => this._onStageUp(event));
+        // Two fingers pinch to zoom. Konva only follows the first finger, so the
+        // second is read from the raw touch events.
+        container.addEventListener('touchstart', event => this._onPinchTouch(event), { passive: false });
+        container.addEventListener('touchmove', event => this._onPinchTouch(event), { passive: false });
+        container.addEventListener('touchend', event => this._onPinchTouch(event));
+        container.addEventListener('touchcancel', event => this._onPinchTouch(event));
         this.stage.on('mouseleave', event => this._onStageUp(event));
         this.stage.on('click tap', event => this._onStageClick(event));
         // Right-click cancels a wire being drawn.
@@ -2455,6 +2469,43 @@ class CircuitCanvas extends LitElement {
         if (this._isNetFocusBusy() !== this._netFocusBusy) this._refreshNetFocus();
     }
 
+    _setSpaceHeld(held) {
+        if (held === Boolean(this._spaceHeld) || !this.stage) return;
+        this._spaceHeld = held;
+        // While Space is down every press lands on the stage, so a drag that
+        // starts on a part pans instead of moving the part.
+        if (!this._panning || this._panning.pending) this._setHitTesting(!held);
+        this.stage.container().style.cursor = held ? (this._panning ? 'grabbing' : 'grab') : '';
+    }
+
+    _onPinchTouch(event) {
+        const rect = this.stage.container().getBoundingClientRect();
+        const points = [...event.touches].slice(0, 2).map(touch => ({ x: touch.clientX - rect.left, y: touch.clientY - rect.top }));
+        if (event.type === 'touchstart' && points.length === 2) {
+            event.preventDefault();
+            // A second finger turns whatever the first one started into a pinch.
+            this.stage.find(node => node.isDragging?.()).forEach(node => node.stopDrag());
+            this._panning = null;
+            this._marquee = null;
+            this._pinch = { camera: { ...this.camera }, from: points };
+            this._setHitTesting(false);
+            this._renderInteractionLayer();
+            return;
+        }
+        if (!this._pinch) return;
+        if (event.type === 'touchmove' && points.length === 2) {
+            event.preventDefault();
+            Object.assign(this.camera, pinchCamera(this._pinch.camera, this._pinch.from, points, CAMERA));
+            this._scheduleCamera();
+            return;
+        }
+        if (points.length < 2) {
+            this._pinch = null;
+            this._suppressStageClick = true;
+            this._setHitTesting(true);
+        }
+    }
+
     _setAltHeld(held) {
         if (held === this._altHeld) return;
         this._altHeld = held;
@@ -2604,10 +2655,21 @@ class CircuitCanvas extends LitElement {
         if (event?.evt && 'altKey' in event.evt) this._setAltHeld(Boolean(event.evt.altKey));
         const pointer = this.stage.getPointerPosition();
         if (!pointer) return;
+        if (this._pinch) return;
         if (this._panning) {
-            this.camera.panX = this._panning.panX + pointer.x - this._panning.x;
-            this.camera.panY = this._panning.panY + pointer.y - this._panning.y;
+            if (this._panning.pending) {
+                // A touch on empty canvas stays a tap until the finger really moves.
+                if (!hasMovedEnough(this._panning, pointer)) return;
+                this._panning.pending = false;
+                this._suppressStageClick = true;
+                this._setHitTesting(false);
+            }
+            Object.assign(this.camera, panCamera(this._panning, this._panning, pointer));
             this._scheduleCamera();
+            return;
+        }
+        if (this._spaceHeld) {
+            this.stage.container().style.cursor = 'grab';
             return;
         }
         this._lastPointerWorld = this._pointerWorld();
@@ -2642,11 +2704,21 @@ class CircuitCanvas extends LitElement {
     _onStageDown(event) {
         this._setHoverNet(null);
         const button = event.evt?.button;
-        if (button === 1) {
+        if (button === 1 || (this._spaceHeld && (button === undefined || button === 0))) {
             event.evt.preventDefault();
             const pointer = this.stage.getPointerPosition();
+            if (!pointer) return;
             this._panning = { x: pointer.x, y: pointer.y, panX: this.camera.panX, panY: this.camera.panY };
             this._setHitTesting(false);
+            this.stage.container().style.cursor = 'grabbing';
+            return;
+        }
+        // One finger on empty canvas pans (box-select needs a mouse). It starts
+        // as pending, so a tap that does not move still works as a tap.
+        if (String(event.evt?.type || '').startsWith('touch') && event.target === this.stage) {
+            const pointer = this.stage.getPointerPosition();
+            if (!pointer || this._pinch) return;
+            this._panning = { x: pointer.x, y: pointer.y, panX: this.camera.panX, panY: this.camera.panY, pending: true };
             return;
         }
         if ((button === undefined || button === 0) && event.target === this.stage &&
@@ -2676,7 +2748,8 @@ class CircuitCanvas extends LitElement {
     }
 
     _onStageUp(event) {
-        if (this._panning) this._setHitTesting(true);
+        if (this._panning && !this._panning.pending && !this._spaceHeld) this._setHitTesting(true);
+        if (this._panning) this.stage.container().style.cursor = this._spaceHeld ? 'grab' : '';
         this._panning = null;
         if (!this._marquee) {
             this._syncNetFocusBusy();
@@ -2952,6 +3025,10 @@ class CircuitCanvas extends LitElement {
         } else if (modifier && event.key.toLowerCase() === 'y') {
             event.preventDefault();
             this.store.redo();
+        } else if (event.code === 'Space' && !modifier && spaceCanPan(target)) {
+            // Hold Space and drag to pan, for a mouse or trackpad without a middle button.
+            event.preventDefault();
+            this._setSpaceHeld(true);
         } else if (event.key === 'Alt') {
             event.preventDefault();
             this._setAltHeld(true);
