@@ -140,6 +140,9 @@ function providerMessage(message) {
     return rest;
 }
 
+export const REJECTED_REQUEST_TEXT = 'I stopped this request because you rejected that change. '
+    + 'Changes applied before it are still there; use Undo to remove them. Tell me what you would like instead.';
+
 export class EleraAiAgent {
     constructor({
         store,
@@ -394,14 +397,27 @@ export class EleraAiAgent {
                 repeatedSignature = signature;
                 if (repeatedCount >= 2) throw new AiAgentError('The model repeated the same tool calls without making progress.', 'REPEATED_TOOL_CALLS');
 
+                let rejected = false;
                 for (const call of calls) {
-                    const result = await this.#executeTool(call, signal);
+                    // A Reject ends the request: the remaining calls are answered without running.
+                    const result = rejected
+                        ? { status: 'not-executed', code: 'REQUEST_STOPPED', message: 'The user rejected an earlier change, so this request was stopped.' }
+                        : await this.#executeTool(call, signal);
+                    if (result?.code === 'USER_REJECTED') rejected = true;
                     this.history.push({
                         role: 'tool',
                         tool_call_id: call.id,
                         name: call.function?.name || '',
                         content: safeToolResult(result),
                     });
+                }
+                if (rejected) {
+                    // Ask the model nothing more, so it cannot make the rejected change another way.
+                    const stoppedText = REJECTED_REQUEST_TEXT;
+                    this.history.push({ role: 'assistant', content: stoppedText });
+                    await this.#emit({ type: 'assistant-text', text: stoppedText, usage: null });
+                    this.#settleHistory();
+                    return { text: stoppedText, usage: this.runUsage, rounds: requestRounds, toolRounds: toolRound + 1, stopped: true };
                 }
             }
 

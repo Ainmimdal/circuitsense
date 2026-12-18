@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildEleraProjectContext, buildEleraSystemPrompt, EleraAiAgent } from '../src/ai/agent.js';
+import { buildEleraProjectContext, buildEleraSystemPrompt, EleraAiAgent, REJECTED_REQUEST_TEXT } from '../src/ai/agent.js';
 import {
     AI_KEY_SESSION_STORAGE_KEY,
     AI_SETTINGS_STORAGE_KEY,
@@ -637,7 +637,7 @@ test('agent executes an approved model tool call and returns its result to the m
     assert.ok(events.some(event => event.type === 'tool-result' && event.status === 'done'));
 });
 
-test('one approval covers the rest of a request, a rejection or a new request asks again, and clearing always asks', async () => {
+test('one approval covers the rest of a request, a new request asks again, and clearing always asks', async () => {
     const store = emptyStore();
     const place = (id, componentId) => ({
         id, type: 'function',
@@ -673,11 +673,59 @@ test('one approval covers the rest of a request, a rejection or a new request as
 
     approvals.length = 0;
     script = scripts[1];
-    answers = [false, true];
+    answers = [true];
     await agent.run('Add an LED and a resistor');
-    // A rejection keeps asking; the next yes covers the rest of this request.
-    assert.deepEqual(approvals, ['b1', 'b2']);
-    assert.equal(store.project.components.length, 3);
+    // A new request asks again; its yes covers the rest of it.
+    assert.deepEqual(approvals, ['b1']);
+    assert.equal(store.project.components.length, 4);
+});
+
+test('a rejection stops the whole request, so the model cannot make the change another way', async () => {
+    const store = emptyStore();
+    const place = (id, componentId) => ({
+        id, type: 'function',
+        function: { name: 'place_components', arguments: JSON.stringify({ components: [{ component_id: componentId }] }) },
+    });
+    const clear = id => ({ id, type: 'function', function: { name: 'clear_circuit', arguments: '{}' } });
+    const remove = id => ({ id, type: 'function', function: { name: 'delete_components', arguments: JSON.stringify({ instance_ids: ['part-1'] }) } });
+    let requests = 0;
+    const scripts = [[place('a1', 'arduino-uno')], [clear('a2'), place('a3', 'led')], [remove('a4')]];
+    const request = async () => {
+        requests++;
+        const calls = scripts.shift();
+        return calls
+            ? { message: { role: 'assistant', content: null, tool_calls: calls } }
+            : { message: { role: 'assistant', content: 'Done.' } };
+    };
+    const approvals = [];
+    const answers = [true, false];
+    const events = [];
+    const agent = new EleraAiAgent({
+        store,
+        settings: { provider: 'deepseek', model: 'test', apiKey: 'key', actionMode: 'ask-before-apply' },
+        request,
+        approve: async approval => { approvals.push(approval.callId); return answers.shift(); },
+        onEvent: event => events.push(event),
+    });
+
+    const result = await agent.run('Build an LED circuit');
+    assert.equal(result.stopped, true);
+    assert.equal(result.text, REJECTED_REQUEST_TEXT);
+    assert.deepEqual(approvals, ['a1', 'a2']);
+    // The model was not asked again, so the delete in its third reply never ran.
+    assert.equal(requests, 2);
+    assert.equal(store.project.components.length, 1);
+    assert.ok(!events.some(event => event.type === 'tool-call' && event.callId === 'a3'));
+    assert.ok(events.some(event => event.type === 'assistant-text' && event.text === REJECTED_REQUEST_TEXT));
+
+    // The next request starts normally and asks again.
+    scripts.length = 0;
+    scripts.push([place('b1', 'led')]);
+    answers.push(true);
+    const next = await agent.run('Add an LED');
+    assert.equal(next.text, 'Done.');
+    assert.equal(store.project.components.length, 2);
+    assert.ok(agent.history.every(message => message.role !== 'tool'));
 });
 
 test('suggest-only mode reports mutation tools without changing the circuit', async () => {
