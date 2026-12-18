@@ -96,6 +96,7 @@ class ComponentSidebar extends LitElement {
 
     .search-field {
       position: relative;
+      display: block;
       margin-bottom: 10px;
       color: var(--text-muted);
     }
@@ -130,21 +131,23 @@ class ComponentSidebar extends LitElement {
     .search-input::-webkit-search-cancel-button { display: none; }
 
     .filter-row {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      /* Chips size to their label and wrap onto a second row rather than squeeze the text. */
+      display: flex;
+      flex-wrap: wrap;
       gap: 4px;
       margin: 0 0 14px;
     }
 
     .filter-chip {
-      min-width: 0;
-      min-height: 27px;
-      padding: 0 4px;
+      flex: 1 1 auto;
+      min-height: 28px;
+      padding: 0 6px;
+      white-space: nowrap;
       border: 1px solid var(--panel-border);
       border-radius: 999px;
       color: var(--text-muted);
       background: transparent;
-      font: 600 10px/1 var(--font-ui, 'Public Sans', sans-serif);
+      font: 600 11px/1 var(--font-ui, 'Public Sans', sans-serif);
       cursor: pointer;
     }
 
@@ -200,7 +203,7 @@ class ComponentSidebar extends LitElement {
     .category-ref {
       flex: 0 0 auto;
       color: var(--text-muted);
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 500;
     }
 
@@ -220,7 +223,7 @@ class ComponentSidebar extends LitElement {
       gap: 8px;
       margin: 0 2px 6px;
       color: var(--text-muted);
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 600;
     }
 
@@ -239,12 +242,13 @@ class ComponentSidebar extends LitElement {
       position: relative;
       box-sizing: border-box;
       width: 100%;
-      height: 108px;
       min-width: 0;
       display: grid;
-      grid-template-rows: 56px 20px 16px;
+      /* Picture, a name of up to two lines, then how it connects: fixed rows keep every card the same size. */
+      grid-template-rows: 56px 30px 14px;
+      row-gap: 4px;
       place-items: center stretch;
-      padding: 8px;
+      padding: 8px 6px 10px;
       overflow: hidden;
       color: var(--text);
       background: transparent;
@@ -287,6 +291,12 @@ class ComponentSidebar extends LitElement {
       overflow: hidden;
     }
 
+    /* The badge sits in the top corner, so the picture starts below it instead of underneath it. */
+    .component-card.has-badge .component-preview {
+      top: 14px;
+      height: 42px;
+    }
+
     .component-name {
       /* Two lines, so long names ("Photoresistor Sensor") are readable instead of cut off. */
       display: -webkit-box;
@@ -295,7 +305,8 @@ class ComponentSidebar extends LitElement {
       min-width: 0;
       min-height: 30px;
       overflow: hidden;
-      overflow-wrap: anywhere;
+      overflow-wrap: break-word;
+      text-wrap: balance;
       align-self: center;
       color: var(--text);
       font-size: 12px;
@@ -310,7 +321,7 @@ class ComponentSidebar extends LitElement {
       text-overflow: ellipsis;
       white-space: nowrap;
       color: var(--text-muted);
-      font-size: 9px;
+      font-size: 10px;
       font-weight: 500;
       line-height: 14px;
       text-align: center;
@@ -351,8 +362,9 @@ class ComponentSidebar extends LitElement {
 
     @media (max-width: 900px) {
       :host { padding-bottom: 28px; }
-      .component-card { height: 110px; grid-template-rows: 58px 20px 16px; }
+      .component-card { grid-template-rows: 58px 30px 14px; }
       .component-preview { height: 58px; }
+      .component-card.has-badge .component-preview { height: 44px; }
     }
   `;
 
@@ -447,16 +459,22 @@ class ComponentSidebar extends LitElement {
         });
         return visible.length > 0
           ? sections
-          : html`<div class="empty-state">No parts match this search and filter.</div>`;
+          : html`<div class="empty-state">${this._partFilter === 'custom' && !this._searchQuery.trim()
+            ? 'You have not made any parts yet. Use Create custom component above to make one.'
+            : 'No parts match this search and filter.'}</div>`;
       })()}
     `;
   }
 
   _renderCard(component, category) {
     const metadata = componentLibraryMetadata(component);
+    // Badge words match the filter chips ("Imported", "My parts") so a beginner can connect the two.
     const sourceBadge = metadata.source === 'fritzing'
-      ? 'Fritzing'
+      ? 'Imported'
       : metadata.source === 'custom' ? 'My part' : '';
+    const sourceNote = metadata.source === 'fritzing'
+      ? ' (imported from the Fritzing parts library)'
+      : metadata.source === 'custom' ? ' (a part you made)' : '';
     // How the part connects is what a beginner needs here; importer variant codes are not.
     // A board whose code cannot run here says so first, even when it plugs into a breadboard.
     const isBoard = component.isControllerBoard ||
@@ -466,9 +484,9 @@ class ComponentSidebar extends LitElement {
         metadata.mounting === 'surface' ? 'Build on this' :
           isBoard ? 'Runs your code' : 'Connect with wires';
     return html`
-      <div class="component-card" style="--category-accent:${category.accent}"
+      <div class="component-card ${sourceBadge ? 'has-badge' : ''}" style="--category-accent:${category.accent}"
         draggable="true" tabindex="0"
-        title="${component.description} — drag onto the canvas, or click to add"
+        title="${component.name}${sourceNote}: ${String(component.description || '').replace(/[.\s]+$/, '')}. Drag onto the canvas, or click to add."
         @dragstart=${event => this._onDragStart(event, component.id)}
         @click=${() => this._onPhysicalQuickAdd(component.id)}
         @keydown=${event => event.key === 'Enter' && this._onPhysicalQuickAdd(component.id)}>
