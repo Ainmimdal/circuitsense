@@ -190,3 +190,49 @@ test('moving only a selected wire translates its body while its pin endpoints st
         Math.hypot(point.x - previous.x, point.y - previous.y) > 1e-6)), 'translated wire body gains movable geometry');
     assert.ok(after.length > before.length, 'anchored connector legs join the moved body back to both pins');
 });
+
+test('clicking the breadboard hole a leg sits in starts a wire from the nearest free hole in that strip', () => {
+    const store = new PhysicalCircuitStore({ load: false });
+    const controller = new InteractionController(store);
+    const board = store.project.surfaces[0];
+    const led = store.project.components.find(item => item.definitionId === 'led');
+    const legHole = led.placement.bindings.C;
+    assert.equal(legHole, 'C14');
+
+    assert.equal(controller.activateTerminal({ type: 'surface-hole', surfaceId: board.id, holeId: legHole }), 'started');
+    assert.deepEqual(controller.state.from, { type: 'surface-hole', surfaceId: board.id, holeId: 'B14' });
+
+    // Finishing on another occupied hole (the chip's pin 1 in E12) lands in that strip too.
+    const wiresBefore = store.project.wires.length;
+    assert.equal(controller.activateTerminal({ type: 'surface-hole', surfaceId: board.id, holeId: 'E12' }), 'completed');
+    const wire = store.project.wires.at(-1);
+    assert.equal(store.project.wires.length, wiresBefore + 1);
+    assert.deepEqual(wire.from, { type: 'surface-hole', surfaceId: board.id, holeId: 'B14' });
+    assert.deepEqual(wire.to, { type: 'surface-hole', surfaceId: board.id, holeId: 'D12' });
+});
+
+test('a hole holding a wire end also starts a new wire in its strip', () => {
+    const store = new PhysicalCircuitStore({ load: false });
+    const controller = new InteractionController(store);
+    const board = store.project.surfaces[0];
+    const hole = holeId => ({ type: 'surface-hole', surfaceId: board.id, holeId });
+    assert.equal(controller.activateTerminal(hole('A30')), 'started');
+    assert.equal(controller.activateTerminal(hole('J30')), 'completed');
+
+    assert.equal(controller.activateTerminal(hole('A30')), 'started');
+    assert.deepEqual(controller.state.from, hole('B30'));
+});
+
+test('an occupied hole in a full strip is still refused', () => {
+    const store = new PhysicalCircuitStore({ load: false });
+    const controller = new InteractionController(store);
+    const board = store.project.surfaces[0];
+    const hole = holeId => ({ type: 'surface-hole', surfaceId: board.id, holeId });
+    // Column 14 rows A to E: the LED is in C14 and the chip in E14; fill A14, B14 and D14 with wires.
+    for (const [from, to] of [['A14', 'J20'], ['B14', 'J21'], ['D14', 'J22']]) {
+        assert.equal(controller.activateTerminal(hole(from)), 'started');
+        assert.equal(controller.activateTerminal(hole(to)), 'completed');
+    }
+    assert.equal(controller.activateTerminal(hole('C14')), 'blocked');
+    assert.equal(controller.state.type, 'idle');
+});
