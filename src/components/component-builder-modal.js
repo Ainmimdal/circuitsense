@@ -21,7 +21,7 @@ import {
     validateBuilderPins,
     withExplicitSvgSize,
 } from '../core/custom-part-pins.js';
-import { detectPhotoPins, findMatchingPins } from '../core/photo-pin-detection.js';
+import { photoPinScanner } from '../core/photo-pin-scanner.js';
 import { physicalCircuitStore } from '../physical/circuit-store.js';
 import { confirmDialog } from './app-dialogs.js';
 import { faIcon } from '../utils/fa-icons.js';
@@ -484,6 +484,14 @@ class ComponentBuilderModal extends LitElement {
             font-size: 11px; line-height: 1.5;
         }
         .suggest-bar span { flex: 1; min-width: 180px; }
+        .notice.looking { display: flex; align-items: center; gap: 8px; }
+        .spinner {
+            flex: none; width: 12px; height: 12px; border-radius: 50%;
+            border: 2px solid color-mix(in srgb, var(--accent, #22c55e) 30%, transparent);
+            border-top-color: var(--accent, #22c55e); animation: spin .8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
         .count { margin-left: 6px; color: var(--text-muted); font-weight: 400; }
         .pin-row {
             grid-template-columns: 1fr 1fr 34px;
@@ -554,6 +562,8 @@ class ComponentBuilderModal extends LitElement {
         // Pins Elera thinks it saw in a photo, waiting for the student to accept.
         this._suggestions = null;
         this._looking = false;
+        // Bumped whenever the picture changes, so an old scan's answer is ignored.
+        this._scanId = (this._scanId || 0) + 1;
         this._offerMatches = true;
         this._pixelCache = null;
     }
@@ -711,6 +721,8 @@ class ComponentBuilderModal extends LitElement {
             this._rowTool = null;
             this._suggestions = null;
             this._offerMatches = true;
+            this._scanId++;
+            this._looking = false;
             if (replacing && this._pins.length) {
                 this._pins = rescalePins(this._pins, previousSize, metrics.size);
                 this._notice = 'New image loaded and your pins were kept. Check they still sit on the right spots.';
@@ -769,22 +781,24 @@ class ComponentBuilderModal extends LitElement {
 
     /** Look for header pins and pads in a photo and offer them as suggestions. */
     async _findPhotoPins() {
-        const url = this._imageUrl;
+        const scan = ++this._scanId;
+        const stale = () => scan !== this._scanId;
         this._suggestions = null;
         this._looking = true;
         this._notice = '';
         let found = [];
         try {
             const pixels = await this._readPixels();
-            if (url !== this._imageUrl) return;
-            const result = detectPhotoPins(pixels, Math.round(this._imageWidth), Math.round(this._imageHeight));
+            if (stale()) return;
+            const result = await photoPinScanner().detect(pixels, Math.round(this._imageWidth), Math.round(this._imageHeight));
+            if (stale()) return;
             found = this._withoutPlacedPins(result.pins, result.pitch);
         } catch {
             found = [];
         } finally {
-            if (url === this._imageUrl) this._looking = false;
+            if (!stale()) this._looking = false;
         }
-        if (url !== this._imageUrl) return;
+        if (stale()) return;
         if (found.length) this._suggestions = { kind: 'photo', pins: found };
         else this._notice = 'Elera could not spot the pins in this photo. Click on one pin and Elera will look for the others like it. For a header, you can also use Add pin row.';
     }
@@ -793,20 +807,22 @@ class ComponentBuilderModal extends LitElement {
     async _offerMatchingPins(point, { replace = false } = {}) {
         if (this._imageKind !== 'raster' || (this._suggestions && !replace) || !this._offerMatches || this._looking) return;
         const replacing = this._suggestions;
-        const url = this._imageUrl;
+        const scan = ++this._scanId;
+        const stale = () => scan !== this._scanId;
         this._looking = true;
         let found = [];
         try {
             const pixels = await this._readPixels();
-            if (url !== this._imageUrl) return;
-            const result = findMatchingPins(pixels, Math.round(this._imageWidth), Math.round(this._imageHeight), point);
+            if (stale()) return;
+            const result = await photoPinScanner().match(pixels, Math.round(this._imageWidth), Math.round(this._imageHeight), point);
+            if (stale()) return;
             found = this._withoutPlacedPins(result.pins, result.pitch);
         } catch {
             found = [];
         } finally {
-            if (url === this._imageUrl) this._looking = false;
+            if (!stale()) this._looking = false;
         }
-        if (url !== this._imageUrl || this._suggestions !== replacing || found.length < 2) return;
+        if (stale() || this._suggestions !== replacing || found.length < 2) return;
         this._suggestions = { kind: 'match', pins: found };
     }
 
@@ -1402,8 +1418,8 @@ class ComponentBuilderModal extends LitElement {
                                 <p class="notice">${this._rowTool.start
                                     ? 'Now click the centre of the last pin in the row.'
                                     : 'Click the centre of the first pin in the row.'}</p>
-                            ` : this._suggestions ? this._renderSuggestionBar()
-                                : this._looking ? html`<p class="notice" role="status">Looking for pins in the picture…</p>`
+                            ` : this._looking ? html`<p class="notice looking" role="status"><span class="spinner" aria-hidden="true"></span>Looking for pins in the picture…</p>`
+                                : this._suggestions ? this._renderSuggestionBar()
                                 : this._notice ? html`<p class="notice">${this._notice}</p>` : ''}
                             ${this._renderPreview()}
                             ${this._renderPlacementTools()}
