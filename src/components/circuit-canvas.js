@@ -605,7 +605,7 @@ class CircuitCanvas extends LitElement {
                         </div>
                     </aside>
                 ` : ''}
-                <div class="zoom-controls" @pointerdown=${event => event.stopPropagation()} aria-label="Canvas zoom controls">
+                <div class="zoom-controls" data-tour="zoom" @pointerdown=${event => event.stopPropagation()} aria-label="Canvas zoom controls">
                     <button @click=${() => this._zoomBy(1.2)} title="Zoom in" aria-label="Zoom in">${faIcon('plus')}</button>
                     <output>${this._zoomLabel}</output>
                     <button @click=${() => this._zoomBy(1 / 1.2)} title="Zoom out" aria-label="Zoom out">${faIcon('minus')}</button>
@@ -683,7 +683,7 @@ class CircuitCanvas extends LitElement {
             [keys('Ctrl', 'Z'), 'Undo'],
         ];
         return html`
-            <section class="canvas-hints ${this._hintsOpen ? '' : 'closed'}" @pointerdown=${event => event.stopPropagation()} aria-label="Canvas controls">
+            <section class="canvas-hints ${this._hintsOpen ? '' : 'closed'}" data-tour="controls" @pointerdown=${event => event.stopPropagation()} aria-label="Canvas controls">
                 <button class="hints-toggle" @click=${() => { this._hintsOpen = !this._hintsOpen; }} aria-expanded=${this._hintsOpen ? 'true' : 'false'}>
                     ${faIcon('keyboard')} Controls ${faIcon('chevronUp', 'chev')}
                 </button>

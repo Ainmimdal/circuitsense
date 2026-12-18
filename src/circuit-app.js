@@ -409,9 +409,8 @@ class CircuitApp extends LitElement {
         this._tourOpen = true;
     }
 
-    _closeTour(event) {
+    _closeTour() {
         this._tourOpen = false;
-        if (event?.detail?.reason === 'lessons') this._openLessons();
     }
 
     async _openSharedLink() {
@@ -931,9 +930,9 @@ class CircuitApp extends LitElement {
             <button class="toolbar-btn btn-action" @click=${this._showPartsList} title="List the parts this circuit needs"><span class="icon">${faIcon('listCheck')}</span>Parts</button>
           </div>
           <div class="tool-cluster circuit-actions" aria-label="Circuit actions">
-            <button class="toolbar-btn btn-action" @click=${this._cleanupWires} title="Clean wire routes" data-fold="routes"><span class="icon">${faIcon('wrench')}</span>Clean</button>
+            <button class="toolbar-btn btn-action" @click=${this._cleanupWires} title="Clean wire routes" data-fold="routes" data-tour="clean"><span class="icon">${faIcon('wrench')}</span>Clean</button>
             <button class="toolbar-btn btn-action" @click=${this._resetWires} title="Return all wires to automatic routing" data-fold="routes"><span class="icon">${faIcon('rotateLeft')}</span>Reset wires</button>
-            <button class="toolbar-btn btn-action" @click=${this._autoWireAll} title="Auto Wire"><span class="icon">${faIcon('bolt')}</span>Auto Wire</button>
+            <button class="toolbar-btn btn-action" @click=${this._autoWireAll} title="Auto Wire" data-tour="auto-wire"><span class="icon">${faIcon('bolt')}</span>Auto Wire</button>
             <button class="toolbar-btn btn-action" @click=${this._autoLayoutAll} title="Auto Layout"><span class="icon">${faIcon('wand')}</span>Auto Layout</button>
           </div>
           <div class="mode-group" aria-label="Persistent editor modes">${this._renderModeControls()}</div>
@@ -941,7 +940,7 @@ class CircuitApp extends LitElement {
             <summary title="How wires you draw by hand are shaped" aria-label="Wire drawing mode">${faIcon('ortho')}<span class="summary-label">Wire mode</span></summary>
             <div class="mode-popover">${this._renderModeControls()}</div>
           </details>
-          <details class="action-overflow">
+          <details class="action-overflow" data-tour="more">
             <summary title="More actions" aria-label="More actions">${faIcon('ellipsis')}<span class="summary-label">More</span></summary>
             <div class="mode-popover action-popover">
               <button class="toolbar-btn btn-action phone-save" @click=${event => this._runOverflowAction(event, this._saveProject)}>${faIcon('save')} Save project</button>
@@ -966,17 +965,17 @@ class CircuitApp extends LitElement {
           </details>
           <div class="tool-cluster workspace" aria-label="Workspace actions">
             <button class="toolbar-btn btn-action danger icon-only" @click=${this._clearProject} title="Delete all components" aria-label="Delete all components"><span class="icon">${faIcon('trash')}</span></button>
-            <button class="toolbar-btn btn-action ${this._aiOpen ? 'ai-active' : ''}" @click=${this._toggleAi} title="AI assistant"><span class="icon">${faIcon('wand')}</span>AI</button>
+            <button class="toolbar-btn btn-action ${this._aiOpen ? 'ai-active' : ''}" @click=${this._toggleAi} title="AI assistant" data-tour="ai"><span class="icon">${faIcon('wand')}</span>AI</button>
           </div>
         </nav>
         <div class="spacer"></div>
-        <button class="toolbar-btn btn-action code-btn ${this._codeOpen ? 'ai-active' : ''}" @click=${this._toggleCode} aria-pressed=${this._codeOpen}
+        <button class="toolbar-btn btn-action code-btn ${this._codeOpen ? 'ai-active' : ''}" @click=${this._toggleCode} aria-pressed=${this._codeOpen} data-tour="code"
           title="Write Arduino code and run it on your circuit"><span class="icon">${faIcon('play')}</span>Code</button>
-        <button class="toolbar-btn learn ${this._lessonsOpen || this._guideSession ? 'active' : ''}" @click=${this._openLessons}
+        <button class="toolbar-btn learn ${this._lessonsOpen || this._guideSession ? 'active' : ''}" @click=${this._openLessons} data-tour="learn"
           title="Lessons and guided builds" aria-label="Learn"><span class="icon">${faIcon('graduation')}</span><span class="btn-label">Learn</span></button>
         <div class="account-cluster" aria-label="Account controls">
           <button class="toolbar-btn btn-action projects-btn" @click=${this._openProjects} title="Projects"><span class="icon">${faIcon('folder')}</span>Projects</button>
-          <button class="toolbar-btn btn-action icon-only help-btn" @click=${this._openTour} title="Quick tour: how Elera works" aria-label="Show the quick tour"><span class="icon">${faIcon('circleQuestion')}</span></button>
+          <button class="toolbar-btn btn-action icon-only help-btn" data-tour="help" @click=${this._openTour} title="Quick tour: how Elera works" aria-label="Show the quick tour"><span class="icon">${faIcon('circleQuestion')}</span></button>
           <button class="toolbar-btn btn-action icon-only" @click=${this._openPreferences} title="Preferences" aria-label="Preferences"><span class="icon">${faIcon('gear')}</span></button>
           <button class="avatar" @click=${this._openLogin} title=${this._user ? `${this._user.name} (${this._syncStatus.message})` : 'Sign in'} aria-label=${this._user ? `Account: ${this._user.name}` : 'Sign in'}>
             ${this._user?.avatarUrl
@@ -988,15 +987,15 @@ class CircuitApp extends LitElement {
         </div>
       </header>
       <main class="main ${this._guideSession ? 'guide-open' : ''}">
-        <button class="library-rail" @click=${this._toggleLibrary} title="Open component library" aria-label="Open component library">${faIcon('plug')}</button>
+        <button class="library-rail" data-tour="library-rail" @click=${this._toggleLibrary} title="Open component library" aria-label="Open component library">${faIcon('plug')}</button>
         <button class="sidebar-scrim ${this._libraryOpen ? 'open' : ''}" @click=${this._closeLibrary} aria-label="Close component library"></button>
-        <div class="sidebar-shell ${this._libraryOpen ? 'open' : ''}">
+        <div class="sidebar-shell ${this._libraryOpen ? 'open' : ''}" data-tour="library">
           <component-sidebar @open-component-builder=${this._openBuilder} @component-chosen=${this._closeLibrary}></component-sidebar>
         </div>
         <div class="canvas-wrapper ${this._aiOpen ? 'ai-open' : ''} ${this._guideSession ? 'guide-open' : ''}">
-          <div class="canvas-area">
-            <circuit-canvas .guided=${Boolean(this._guideSession)} @edit-component-definition=${this._openBuilder}></circuit-canvas>
-            <validation-bar></validation-bar>
+          <div class="canvas-area" data-tour="canvas">
+            <circuit-canvas data-tour-host .guided=${Boolean(this._guideSession)} @edit-component-definition=${this._openBuilder}></circuit-canvas>
+            <validation-bar data-tour="checks"></validation-bar>
           </div>
           ${this._codeOpen ? html`<code-panel .lesson=${this._guideSession?.lesson || null} @close=${this._toggleCode}></code-panel>` : ''}
         </div>
