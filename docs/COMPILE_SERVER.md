@@ -42,18 +42,33 @@ To make a new part react, add a `simulation` entry to its definition in `src/com
 
 It only compiles; it never runs student code. The container holds no secrets. A sketch can `#include` files that exist inside the container, so keep it that way: do not add credentials or mount volumes.
 
-### Hosting choice: Render free web service
+### Hosting choice: Azure Container Apps
 
-Cloudflare (where the site lives) cannot run `arduino-cli`, so the compiler needs a container host. **Render's free web service** was chosen because it runs a Dockerfile straight from this repository, costs nothing and needs no credit card. The trade-off is that a free service sleeps after 15 minutes without requests and takes about a minute to wake. Starter code is unaffected (it is prebuilt), and the health ping on opening the panel hides most of the wait.
+Cloudflare (where the site lives) cannot run `arduino-cli`, so the compiler needs a container host. It runs on **Azure Container Apps** (consumption plan) from an Azure for Students subscription. The app scales to zero when nobody compiles, and each month the first 180,000 vCPU-seconds, 360,000 GiB-seconds and 2 million requests are free, which is about 50 hours of compiling at 1 vCPU; a demo and a small user study stay inside that, and anything above it comes out of the student credit. The trade-off of scaling to zero is a cold start of up to a minute or so on the first request; starter code is unaffected (it is prebuilt), and the health ping when the Code panel opens starts the wake-up early.
+
+How the pieces connect:
+
+- `.github/workflows/compile-server.yml` builds the image and compiles real sketches through it on every pull request. On `main` it also publishes the tested image as `ghcr.io/ainmimdal/elera-compile:latest` (and a tag with the commit's short hash).
+- Azure pulls that public image; no Azure container registry is needed.
+- `server/compile-server/azure-deploy.sh` creates everything in Azure (resource group `elera-rg`, environment `elera-env`, app `elera-compile`: 1 vCPU, 2 GiB, 0 to 1 replicas, port 8787, `ALLOWED_ORIGINS` set), or updates the app to the newest image when it exists already. The environment has no Log Analytics workspace, so logs cost nothing.
 
 Deploy (once):
 
-1. Sign in at [render.com](https://render.com) with GitHub.
-2. New > Blueprint, pick this repository. Render reads `render.yaml` and creates the `elera-compile` service.
-3. When asked for `ALLOWED_ORIGINS`, enter the site's address (and `http://localhost:5173` if you want local development to use it).
-4. Copy the service URL (like `https://elera-compile.onrender.com`) into `.env.production` as `VITE_COMPILE_URL=...`, commit and let Cloudflare rebuild.
+1. **Make the image public.** After the workflow has run on `main`, open GitHub > your profile > **Packages** > `elera-compile` > **Package settings**, and under **Danger Zone** change the visibility to **Public**. Azure can only pull it without a password when it is public. It holds no secrets.
+2. **Open Cloud Shell.** Sign in at [portal.azure.com](https://portal.azure.com) with the student account and click the `>_` icon in the top bar. Choose **Bash**. If it asks about storage, pick **No storage account required** and the Azure for Students subscription.
+3. **Run the script** with the site's address (no slash at the end; add `,http://localhost:5173` to also allow local development):
 
-If the wake-up delay hurts (for example during a user study), either open the Code panel a minute before the session, or move the same Dockerfile to Google Cloud Run (free allowance, wakes in seconds, but needs a billing account) or a paid Render instance (about 7 USD a month, never sleeps). Nothing in the app changes except `VITE_COMPILE_URL`.
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/Ainmimdal/circuitsense/main/server/compile-server/azure-deploy.sh | bash -s -- https://circuitsense.example.workers.dev
+   ```
+
+   It takes about five minutes and ends by printing the app's address, like `https://elera-compile.<random>.southeastasia.azurecontainerapps.io`. If it stops with `RequestDisallowedByPolicy`, the student subscription does not allow that region: run it again with a region as the second argument, for example `... | bash -s -- https://... eastasia` (others to try: `centralindia`, `japaneast`, `koreacentral`). If it stops halfway for another reason, delete the resource group (`az group delete -n elera-rg --yes`) and run it again.
+4. **Check it.** Open the address followed by `/health`. The first visit can take a minute; then it shows `{"ok":true}`.
+5. **Point the site at it.** Add `VITE_COMPILE_URL=<the address>` to `.env.production`, commit and push. Cloudflare rebuilds the site with it. Do not set it in the Cloudflare dashboard; `.env.production` is the one place.
+
+After the server changes (a merged pull request that touches `server/compile-server/`), wait for the workflow on `main` to finish, then run the same command in Cloud Shell again: it moves the app to the new image.
+
+To watch the spending, open **Cost Management** in the portal, or the Azure for Students page, which shows the credit left. To stop all charges, delete the resource group `elera-rg`.
 
 ### Run it locally
 
