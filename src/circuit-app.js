@@ -226,6 +226,7 @@ class CircuitApp extends LitElement {
       .header.fold-files .tool-cluster.secondary { display: none; }
       .header.fold-modes .mode-group { display: none; }
       .header.fold-modes .mode-overflow { display: block; }
+      .header.fold-routes .tool-cluster.circuit-actions [data-fold="routes"] { display: none; }
       .header.fold-circuit .tool-cluster.circuit-actions { display: none; }
       .header.fold-workspace .tool-cluster.workspace { display: none; }
       .header.fold-projects .account-cluster .projects-btn { display: none; }
@@ -930,8 +931,8 @@ class CircuitApp extends LitElement {
             <button class="toolbar-btn btn-action" @click=${this._showPartsList} title="List the parts this circuit needs"><span class="icon">${faIcon('listCheck')}</span>Parts</button>
           </div>
           <div class="tool-cluster circuit-actions" aria-label="Circuit actions">
-            <button class="toolbar-btn btn-action" @click=${this._cleanupWires} title="Clean wire routes"><span class="icon">${faIcon('wrench')}</span>Clean</button>
-            <button class="toolbar-btn btn-action" @click=${this._resetWires} title="Return all wires to automatic routing"><span class="icon">${faIcon('rotateLeft')}</span>Reset wires</button>
+            <button class="toolbar-btn btn-action" @click=${this._cleanupWires} title="Clean wire routes" data-fold="routes"><span class="icon">${faIcon('wrench')}</span>Clean</button>
+            <button class="toolbar-btn btn-action" @click=${this._resetWires} title="Return all wires to automatic routing" data-fold="routes"><span class="icon">${faIcon('rotateLeft')}</span>Reset wires</button>
             <button class="toolbar-btn btn-action" @click=${this._autoWireAll} title="Auto Wire"><span class="icon">${faIcon('bolt')}</span>Auto Wire</button>
             <button class="toolbar-btn btn-action" @click=${this._autoLayoutAll} title="Auto Layout"><span class="icon">${faIcon('wand')}</span>Auto Layout</button>
           </div>

@@ -9,7 +9,8 @@ export const TOOLBAR_FOLDS = Object.freeze([
     'fold-subtitle', // the tagline beside the logo
     'fold-files', // Export, Import, Share, Parts
     'fold-modes', // Ortho/Free and Snap move into the Wire mode menu
-    'fold-circuit', // Clean, Reset wires, Auto Wire, Auto Layout
+    'fold-routes', // Clean and Reset wires
+    'fold-circuit', // Auto Wire and Auto Layout
     'fold-workspace', // Delete all and AI
     'fold-projects', // Projects
     'fold-logo-text', // the word "elera" beside the logo mark
