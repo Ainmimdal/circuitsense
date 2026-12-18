@@ -44,7 +44,7 @@ Targets for the report (confirm with your supervisor): at least 80% of participa
 - A laptop with a mouse (trackpads make dragging harder and would measure the trackpad, not Elera), Chrome or Edge, screen at 1366x768 or larger.
 - Elera open on the deployed site in a fresh private window for each participant, so no earlier project or tutorial state carries over.
 - **AI assistant (for T4).** T4 uses the free AI model built into Elera, which is selected by default, so nobody needs an API key. Before each participant, open the AI assistant, send "hello" to check that it answers, then clear the chat. Leave the action mode on "Ask before applying".
-- **Task 2 circuit.** Already made: the Blink circuit with the wire from the LED's short leg (C) to the ground rail removed. Elera shows the warning "LED (led) pin C needs a ground (GND) connection." Double-click `Task 2 circuit.url` in the pack folder and press **Open shared circuit**. If the link does not open, use **Import** with `task2-broken-blink.json` instead.
+- **Task 2 circuit.** Already made: the Blink circuit with the wire from the LED's short leg (C) to the ground rail removed. Elera shows the warning "LED (led) pin C needs a ground (GND) connection." Double-click `Task 2 circuit.url` in the pack folder and press **Open shared circuit**. If the link does not open, use **Import** with `task2-start.json` instead.
 - **Task 5 picture.** Already made: copy `module.png` from the pack folder to the desktop. It is a sound sensor module with three pins labelled VCC, GND and OUT. Elera's pin finder detects exactly these three pins.
 - Sound on.
 - A stopwatch, a printed observer sheet (section 7) and pen. Screen recording is optional and needs the extra consent tick in section 5.
@@ -65,6 +65,18 @@ One session takes about 25 to 30 minutes.
 | T3b | Nothing. The participant continues from T3a. |
 | T4 | Delete all components, then click **Arduino Uno** in the parts library once. |
 | T5 | Nothing. |
+
+## 3b. Running the study online
+
+The sessions can run as remote moderated sessions over Google Meet. The participant uses the live site on their own laptop and shares their screen. The researcher watches, times each task and fills in the observer sheet.
+
+- **Forms.** `Elera_UAT_Forms.gs` in the `UAT pack` folder is a Google Apps Script. Paste it at script.google.com and press Run once. It creates the consent form, the before and after questionnaires (with SUS) as Google Forms, one response spreadsheet that works out each SUS score, module.png in Drive, and one short Google Doc per task card.
+- **Task cards.** Paste one card link at a time in the Meet chat. Each card that needs a starting circuit (T2, T3a, T4) has a link that opens it on the live site, so the researcher never has to touch the participant's screen. The between-task setup in section 3 is replaced by these links.
+- **Requirements for participants.** A laptop or desktop (not a phone or tablet), Chrome or Edge, a mouse if possible, and a quiet place for 30 minutes.
+- **Help levels.** Level 2 becomes a spoken hint that names the area of the screen, since the researcher cannot point.
+- **Recording.** Only with the participant's consent in the consent form.
+
+The full remote facilitator guide, the chat messages and the observer and tally sheets are in `Elera_UAT_Pack` (Word and PDF).
 
 ## 4. Session script
 
