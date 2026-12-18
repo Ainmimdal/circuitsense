@@ -154,6 +154,8 @@ function host() {
 
 /** Show a short message. tone: 'info' | 'success' | 'warning' | 'error'. */
 export function showToast(message, tone = 'info') {
+    // The activity log listens for this to record what the student was told.
+    globalThis.dispatchEvent?.(new CustomEvent('elera-toast', { detail: { message: typeof message === 'string' ? message : '', tone } }));
     host().toast(message, tone);
 }
 

@@ -204,6 +204,8 @@ export class PhysicalCircuitStore extends EventTarget {
         this.history.push(structuredClone(next));
         if (this.history.length > 80) this.history.shift();
         this.historyIndex = this.history.length - 1;
+        // Listeners (the activity log) see the new project before the change event.
+        this.dispatchEvent(new CustomEvent('command', { detail: { type: command.type } }));
         this.#changed({ rerouteWireIds });
         return true;
     }

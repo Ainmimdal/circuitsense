@@ -8,6 +8,7 @@ import {
 import { validatePhysicalProject } from '../physical/validation.js';
 import { getComponentDef } from '../component-library.js';
 import { faIcon } from '../utils/fa-icons.js';
+import { logActivity } from '../persistence/activity-log.js';
 import './circuit-canvas.js';
 
 // Guided build panel. `session` is { target, lesson?, name }: the finished
@@ -343,6 +344,7 @@ class LessonGuide extends LitElement {
         const step = this._steps[this._cursor];
         if (!step) return;
         if (!wasDone && this._done[this._cursor] && fromBuild) {
+            logActivity('lesson_step_done', { step: this._cursor + 1, of: this._steps.length, kind: step.kind, attempts: this._attempts });
             this._hint = null;
             this._celebrate = true;
             clearTimeout(this._advanceTimer);
@@ -355,7 +357,10 @@ class LessonGuide extends LitElement {
         if (fromBuild && !this._done[this._cursor]) {
             this._attempts += 1;
             const hint = lessonStepHint(step, target, current, this._match);
-            if (hint && (step.kind !== 'wire' || this._attempts >= 2)) this._hint = hint;
+            if (hint && (step.kind !== 'wire' || this._attempts >= 2)) {
+                if (hint !== this._hint) logActivity('lesson_hint_shown', { step: this._cursor + 1, hint });
+                this._hint = hint;
+            }
         }
     }
 
@@ -388,6 +393,7 @@ class LessonGuide extends LitElement {
 
     _showMe() {
         const step = this._steps[this._cursor];
+        logActivity('lesson_show_me', { step: this._cursor + 1, kind: step?.kind || null });
         const mutate = step && lessonStepMutation(step, this.session.target, physicalCircuitStore.project, {
             surface: () => physicalCircuitStore.newSurfaceId(),
             component: () => physicalCircuitStore.newComponentId(),
@@ -403,6 +409,7 @@ class LessonGuide extends LitElement {
     _skip() {
         const step = this._steps[this._cursor];
         if (!step) return;
+        logActivity('lesson_step_skipped', { step: this._cursor + 1, kind: step.kind });
         this._skipped.add(step.id);
         this._evaluate();
         this._goTo(this._firstOpen());

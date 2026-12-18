@@ -10,6 +10,7 @@ import { writeSketch } from '../simulation/sketch-writer.js';
 import { isWholeSketch } from '../ai/message-format.js';
 import { faIcon } from '../utils/fa-icons.js';
 import { confirmDialog } from './app-dialogs.js';
+import { logActivity } from '../persistence/activity-log.js';
 
 // The code dock under the canvas: an editor for the Arduino sketch, Run and
 // Stop, mistakes explained in plain language, the Serial Monitor and controls
@@ -216,8 +217,10 @@ class CodePanel extends LitElement {
         this._stop();
         this._problems = [];
         this._notice = '';
+        logActivity('run_pressed');
         const circuit = createCircuitSimulation(this.store.project);
         if (circuit.error) {
+            logActivity('run_failed', { stage: 'circuit', message: circuit.error });
             this._notice = circuit.error;
             return;
         }
@@ -230,6 +233,7 @@ class CodePanel extends LitElement {
             this._status = 'idle';
             this._problems = result.problems || [];
             this._notice = result.unavailable || '';
+            logActivity('run_failed', { stage: 'compile', problems: this._problems.length, first: this._problems[0]?.message || this._problems[0]?.text || null, unavailable: result.unavailable || null });
             return;
         }
         this._serialBuffer = '';
@@ -241,6 +245,7 @@ class CodePanel extends LitElement {
             if (this._status !== 'building') return;
             this._runner = runner;
         } catch (error) {
+            logActivity('run_failed', { stage: 'start', message: error.message });
             this._status = 'idle';
             this._notice = error.message;
             return;
@@ -249,6 +254,7 @@ class CodePanel extends LitElement {
         this._inputs = circuit.inputs;
         this._values = Object.fromEntries(circuit.inputs.map(input => [input.id, this._values[input.id] ?? input.value]));
         this._status = 'running';
+        logActivity('run_started', { board: circuit.compileBoard || null });
         // The code runs as written; this only warns about a pin mix-up beginners make on some boards.
         this._notice = pinNumberHint(circuit.profile, this._code) || '';
         let last = performance.now();
@@ -272,6 +278,7 @@ class CodePanel extends LitElement {
         cancelAnimationFrame(this._frame);
         this._playTone(null);
         const wasRunning = this._status === 'running';
+        if (wasRunning) logActivity('run_stopped');
         this._status = 'idle';
         this._runner = null;
         if (wasRunning) window.dispatchEvent(new CustomEvent('elera-simulation-state', { detail: null }));

@@ -5,6 +5,7 @@ import { accountService } from '../persistence/account.js';
 import { projectLibrary } from '../persistence/project-library.js';
 import { faIcon } from '../utils/fa-icons.js';
 import { confirmDialog, showToast } from './app-dialogs.js';
+import { logActivity } from '../persistence/activity-log.js';
 
 class ProjectsModal extends LitElement {
     static properties = {
@@ -308,6 +309,7 @@ class ProjectsModal extends LitElement {
         physicalCircuitStore.save();
         const saved = await projectLibrary.saveAs(name, physicalCircuitStore.project);
         if (!saved) return;
+        logActivity('project_saved', { name, replaced: Boolean(existing), parts: physicalCircuitStore.project.components.length });
         projectLibrary.setCurrentProjectId(saved.id);
         this._newProjectName = '';
         if (this.promptName) {
@@ -323,6 +325,7 @@ class ProjectsModal extends LitElement {
         if (!record) return;
         try {
             const project = normalizePersistedProject(record.data);
+            logActivity('project_guided', { name: record.name });
             window.dispatchEvent(new CustomEvent('elera-guide-project', { detail: { project, name: record.name } }));
             this._close();
         } catch (error) {
@@ -350,6 +353,7 @@ class ProjectsModal extends LitElement {
             return;
         }
         projectLibrary.setCurrentProjectId(id);
+        logActivity('project_opened', { name: record.name, uatTask: record.data?.properties?.uatTask || null, parts: physicalCircuitStore.project.components.length, wires: physicalCircuitStore.project.wires.length });
         this._close();
     }
 
@@ -362,6 +366,7 @@ class ProjectsModal extends LitElement {
             danger: true,
         })) return;
         await projectLibrary.remove(project.id);
+        logActivity('project_deleted', { name: project.name });
         await this._refreshProjects();
     }
 
