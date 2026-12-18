@@ -21,6 +21,7 @@ import {
     validateBuilderPins,
     withExplicitSvgSize,
 } from '../core/custom-part-pins.js';
+import { detectPhotoPins, findMatchingPins } from '../core/photo-pin-detection.js';
 import { physicalCircuitStore } from '../physical/circuit-store.js';
 import { confirmDialog } from './app-dialogs.js';
 import { faIcon } from '../utils/fa-icons.js';
@@ -70,6 +71,8 @@ class ComponentBuilderModal extends LitElement {
         _rowCount: { state: true },
         _dragOver: { state: true },
         _loading: { state: true },
+        _suggestions: { state: true },
+        _looking: { state: true },
     };
 
     static styles = css`
@@ -469,6 +472,18 @@ class ComponentBuilderModal extends LitElement {
             font-size: 11px; line-height: 1.5;
         }
         .field-hint { color: var(--text-muted); font-size: 10px; }
+        .suggestion {
+            position: absolute; width: 14px; height: 14px; transform: translate(-50%, -50%);
+            border: 2px dashed #facc15; border-radius: 50%; background: rgba(250, 204, 21, .18);
+            box-shadow: 0 0 0 1px rgba(0, 0, 0, .55); cursor: pointer; pointer-events: auto;
+        }
+        .suggestion:hover { border-style: solid; border-color: #f87171; background: rgba(248, 113, 113, .3); }
+        .suggest-bar {
+            display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; padding: 9px 10px;
+            border-left: 3px solid #facc15; background: color-mix(in srgb, #facc15 12%, transparent);
+            font-size: 11px; line-height: 1.5;
+        }
+        .suggest-bar span { flex: 1; min-width: 180px; }
         .count { margin-left: 6px; color: var(--text-muted); font-weight: 400; }
         .pin-row {
             grid-template-columns: 1fr 1fr 34px;
@@ -536,6 +551,11 @@ class ComponentBuilderModal extends LitElement {
         this._dragOver = false;
         this._frozenBounds = null;
         this._loading = false;
+        // Pins Elera thinks it saw in a photo, waiting for the student to accept.
+        this._suggestions = null;
+        this._looking = false;
+        this._offerMatches = true;
+        this._pixelCache = null;
     }
 
     /** Editing a built-in part: only the visual pin positions may move. */
@@ -689,6 +709,8 @@ class ComponentBuilderModal extends LitElement {
             this._name = this._name || file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
             this._dirty = true;
             this._rowTool = null;
+            this._suggestions = null;
+            this._offerMatches = true;
             if (replacing && this._pins.length) {
                 this._pins = rescalePins(this._pins, previousSize, metrics.size);
                 this._notice = 'New image loaded and your pins were kept. Check they still sit on the right spots.';
@@ -697,7 +719,7 @@ class ComponentBuilderModal extends LitElement {
             this._pins = [];
             this._selectedPinIndex = -1;
             if (svgDoc) this._detectPins();
-            else this._notice = 'Click on the image where each pin is. For a header, use Add pin row.';
+            else this._findPhotoPins();
         } catch {
             this._error = 'Could not read that image. Try saving it again as PNG or SVG.';
         } finally {
@@ -745,6 +767,109 @@ class ComponentBuilderModal extends LitElement {
                 : 'Check each marker sits on its pin, then rename them to match the labels on the board.');
     }
 
+    /** Look for header pins and pads in a photo and offer them as suggestions. */
+    async _findPhotoPins() {
+        const url = this._imageUrl;
+        this._suggestions = null;
+        this._looking = true;
+        this._notice = '';
+        let found = [];
+        try {
+            const pixels = await this._readPixels();
+            if (url !== this._imageUrl) return;
+            const result = detectPhotoPins(pixels, Math.round(this._imageWidth), Math.round(this._imageHeight));
+            found = this._withoutPlacedPins(result.pins, result.pitch);
+        } catch {
+            found = [];
+        } finally {
+            if (url === this._imageUrl) this._looking = false;
+        }
+        if (url !== this._imageUrl) return;
+        if (found.length) this._suggestions = { kind: 'photo', pins: found };
+        else this._notice = 'Elera could not spot the pins in this photo. Click on one pin and Elera will look for the others like it. For a header, you can also use Add pin row.';
+    }
+
+    /** The student placed a pin on a photo: offer the pins that look like it. */
+    async _offerMatchingPins(point, { replace = false } = {}) {
+        if (this._imageKind !== 'raster' || (this._suggestions && !replace) || !this._offerMatches || this._looking) return;
+        const replacing = this._suggestions;
+        const url = this._imageUrl;
+        this._looking = true;
+        let found = [];
+        try {
+            const pixels = await this._readPixels();
+            if (url !== this._imageUrl) return;
+            const result = findMatchingPins(pixels, Math.round(this._imageWidth), Math.round(this._imageHeight), point);
+            found = this._withoutPlacedPins(result.pins, result.pitch);
+        } catch {
+            found = [];
+        } finally {
+            if (url === this._imageUrl) this._looking = false;
+        }
+        if (url !== this._imageUrl || this._suggestions !== replacing || found.length < 2) return;
+        this._suggestions = { kind: 'match', pins: found };
+    }
+
+    async _readPixels() {
+        if (this._pixelCache?.url !== this._imageUrl) {
+            const url = this._imageUrl;
+            const pixels = await readImagePixels(url, Math.round(this._imageWidth), Math.round(this._imageHeight));
+            this._pixelCache = { url, pixels };
+        }
+        return this._pixelCache.pixels;
+    }
+
+    /** Skip suggestions that sit on a pin the student already placed. */
+    _withoutPlacedPins(pins, pitch) {
+        const near = Math.max(4, (pitch || 0) * .4);
+        return pins
+            .filter(pin => pin.x >= 0 && pin.y >= 0 && pin.x <= this._imageWidth && pin.y <= this._imageHeight)
+            .filter(pin => !this._pins.some(placed => Math.hypot(placed.x - pin.x, placed.y - pin.y) < near))
+            .map(pin => ({ x: pin.x, y: pin.y }));
+    }
+
+    _acceptSuggestions() {
+        const pins = this._suggestions?.pins || [];
+        if (!pins.length) return;
+        const added = [];
+        for (const pin of pins) {
+            added.push({
+                name: nextPinName([...this._pins, ...added]),
+                type: PIN.SIGNAL,
+                typeSet: false,
+                x: this._clampCoord(pin.x, this._imageWidth),
+                y: this._clampCoord(pin.y, this._imageHeight),
+            });
+        }
+        this._pins = [...this._pins, ...added];
+        this._selectedPinIndex = this._pins.length - added.length;
+        this._suggestions = null;
+        this._dirty = true;
+        this._notice = `Added ${added.length} ${added.length === 1 ? 'pin' : 'pins'}. Drag any marker that is off its pin, ` +
+            'then rename each pin to match the label printed on the board.';
+        this._focusPinName(this._selectedPinIndex);
+    }
+
+    _dismissSuggestions() {
+        // Saying no once is enough: stop offering look-alikes for this image.
+        if (this._suggestions?.kind === 'match') this._offerMatches = false;
+        this._suggestions = null;
+    }
+
+    _dropSuggestion(index) {
+        const pins = this._suggestions.pins.filter((_, i) => i !== index);
+        this._suggestions = pins.length ? { ...this._suggestions, pins } : null;
+    }
+
+    _findPins() {
+        if (this._imageKind === 'raster') {
+            this._offerMatches = true;
+            this._findPhotoPins();
+        } else {
+            this._detectPins();
+        }
+    }
+
     _addPinAt(point) {
         const name = nextPinName(this._pins);
         this._pins = [...this._pins, { name, type: PIN.SIGNAL, typeSet: false, x: point.x, y: point.y }];
@@ -786,7 +911,18 @@ class ComponentBuilderModal extends LitElement {
             this._focusPinName(this._selectedPinIndex);
             return;
         }
+        if (this._suggestions) {
+            // A pin placed by hand replaces any suggestion on the same spot.
+            const pins = this._suggestions.pins.filter(pin => Math.hypot(pin.x - point.x, pin.y - point.y) > 6);
+            const onSuggestion = pins.length < this._suggestions.pins.length;
+            this._suggestions = pins.length ? { ...this._suggestions, pins } : null;
+            this._addPinAt(point);
+            // A click away from the guesses means they missed: look for pins like this one instead.
+            if (!onSuggestion && this._suggestions?.kind === 'photo') this._offerMatchingPins(point, { replace: true });
+            return;
+        }
         this._addPinAt(point);
+        this._offerMatchingPins(point);
     }
 
     _updatePin(index, patch) {
@@ -1115,7 +1251,7 @@ class ComponentBuilderModal extends LitElement {
                         <div class="upload-icon">${faIcon('upload')}</div>
                         <div class="upload-title">${this._loading ? 'Reading image…' : 'Drop an image of your part here'}</div>
                         <div class="upload-sub">or click to choose a PNG, JPG or SVG file</div>
-                        <div class="upload-sub">A top view of the board with its pins visible works best. SVG files let Elera find the pins for you.</div>
+                        <div class="upload-sub">A straight-on top view with the pins visible works best. Elera will try to find the pins for you.</div>
                         <input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg" @change=${this._onFileChange} />
                     </div>
                 </label>
@@ -1132,6 +1268,7 @@ class ComponentBuilderModal extends LitElement {
                 <div class="preview placing" style=${this._previewStyle()} @click=${this._onPreviewClick}>
                     <img src=${this._imageUrl} alt="Custom component preview" style=${this._customImageStyle()} />
                     ${this._renderPinMarkers()}
+                    ${this._renderSuggestions()}
                     ${start ? html`<span class="row-start" style="left:${(start.x - bounds.x) / bounds.width * 100}%; top:${(start.y - bounds.y) / bounds.height * 100}%;"></span>` : ''}
                 </div>
             </div>
@@ -1148,6 +1285,30 @@ class ComponentBuilderModal extends LitElement {
                 @click=${e => e.stopPropagation()}
             ><span class="pin-label">${pin.name || '?'}</span></span>
         `);
+    }
+
+    _renderSuggestions() {
+        if (!this._suggestions || this._rowTool) return '';
+        return this._suggestions.pins.map((pin, index) => html`
+            <span class="suggestion" style=${this._pinMarkerStyle(pin)} title="Not a pin? Click to remove it"
+                @pointerdown=${e => e.stopPropagation()}
+                @click=${e => { e.stopPropagation(); this._dropSuggestion(index); }}></span>
+        `);
+    }
+
+    _renderSuggestionBar() {
+        const count = this._suggestions?.pins.length || 0;
+        if (!count) return '';
+        const what = this._suggestions.kind === 'match'
+            ? `Found ${count} more ${count === 1 ? 'pin' : 'pins'} that look like the one you placed`
+            : `Elera found ${count} possible ${count === 1 ? 'pin' : 'pins'}`;
+        return html`
+            <div class="suggest-bar" role="status">
+                <span>${what} (yellow dashed circles). Click any circle that is not a pin to remove it.</span>
+                <button class="btn primary" @click=${this._acceptSuggestions}>${faIcon('check')} Use ${count === 1 ? 'this pin' : 'these pins'}</button>
+                <button class="btn" @click=${this._dismissSuggestions}>Dismiss</button>
+            </div>
+        `;
     }
 
     _renderPlacementTools() {
@@ -1173,15 +1334,18 @@ class ComponentBuilderModal extends LitElement {
                 <button class="btn" @click=${this._startRowTool} title="Place a whole header of evenly spaced pins with two clicks">
                     ${faIcon('plus')} Add pin row
                 </button>
-                ${this._imageKind === 'svg' ? html`
-                    <button class="btn" @click=${this._detectPins} title="Look for pins in the SVG drawing">${faIcon('wand')} Find pins</button>
+                ${this._imageKind ? html`
+                    <button class="btn" @click=${this._findPins} ?disabled=${this._looking}
+                        title=${this._imageKind === 'svg' ? 'Look for pins in the SVG drawing' : 'Look for header pins and pads in the photo'}>
+                        ${faIcon('wand')} Find pins
+                    </button>
                 ` : ''}
                 <label class="btn file-btn" title="Use a different picture and keep the pins">
                     ${faIcon('upload')} Replace image
                     <input type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg" @change=${this._onFileChange} />
                 </label>
             </div>
-            <p class="pin-hint">Click on the image to add a pin. Drag a marker to move it, or select it and use the arrow keys (Shift for bigger steps, Delete to remove).</p>
+            <p class="pin-hint">${this._imageKind === 'raster' ? 'Click on a pin to add it, and Elera will look for the others like it. ' : 'Click on the image to add a pin. '}Drag a marker to move it, or select it and use the arrow keys (Shift for bigger steps, Delete to remove).</p>
         `;
     }
 
@@ -1238,7 +1402,9 @@ class ComponentBuilderModal extends LitElement {
                                 <p class="notice">${this._rowTool.start
                                     ? 'Now click the centre of the last pin in the row.'
                                     : 'Click the centre of the first pin in the row.'}</p>
-                            ` : this._notice ? html`<p class="notice">${this._notice}</p>` : ''}
+                            ` : this._suggestions ? this._renderSuggestionBar()
+                                : this._looking ? html`<p class="notice" role="status">Looking for pins in the picture…</p>`
+                                : this._notice ? html`<p class="notice">${this._notice}</p>` : ''}
                             ${this._renderPreview()}
                             ${this._renderPlacementTools()}
                         </div>
@@ -1347,6 +1513,20 @@ function readFileAsDataUrl(file) {
         reader.onerror = reject;
         reader.readAsDataURL(file);
     });
+}
+
+/** RGBA pixels of an image at the given size, after the browser has painted. */
+async function readImagePixels(url, width, height) {
+    await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve)));
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, width);
+    canvas.height = Math.max(1, height);
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return context.getImageData(0, 0, canvas.width, canvas.height).data;
 }
 
 /** Large photos are scaled down so they fit in browser storage. */
