@@ -30,6 +30,7 @@ const ICONS = Object.freeze({
     xmark: svg`<path d="m6 6 12 12M18 6 6 18"/>`,
     check: svg`<path d="m5 12 4 4L19 6"/>`,
     triangleExclamation: svg`<path d="M12 3 2.5 20h19z"/><path d="M12 9v5M12 17h.01"/>`,
+    circleQuestion: svg`<circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.6M12 17h.01"/>`,
     circleInfo: svg`<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>`,
     circleCheck: svg`<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>`,
     circleXmark: svg`<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>`,

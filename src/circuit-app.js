@@ -12,6 +12,8 @@ import './components/component-builder-modal.js';
 import { migrateCustomPinRefs } from './core/custom-part-pins.js';
 import './components/login-modal.js';
 import './components/lessons-modal.js';
+import './components/onboarding-tour.js';
+import { markTourSeen, shouldAutoShowTour } from './onboarding/tour.js';
 import { buildGoalProject } from './lessons/goal-build.js';
 import { billOfMaterials } from './components/lesson-guide.js';
 import { activityLog, logActivity } from './persistence/activity-log.js';
@@ -49,6 +51,7 @@ class CircuitApp extends LitElement {
         _codeOpen: { state: true },
         _guideSession: { state: true },
         _completedLessons: { state: true },
+        _tourOpen: { state: true },
     };
 
     static styles = css `
@@ -334,6 +337,7 @@ class CircuitApp extends LitElement {
         this._codeOpen = false;
         this._guideSession = null;
         this._completedLessons = loadCompletedLessons();
+        this._tourOpen = false;
         this._guideProjectHandler = event => this._startGuide({ target: event.detail.project, name: event.detail.name });
         this._builderComponentId = null;
         this._aiSettingsHandler = () => this._openLogin('keys');
@@ -358,7 +362,24 @@ class CircuitApp extends LitElement {
         installActivityHooks({ store: physicalCircuitStore, account: accountService });
         accountService.init().then(this._accountHandler);
         this._refreshCurrentProjectName();
+        const firstVisit = shouldAutoShowTour({
+            storage: globalThis.localStorage,
+            hash: location.hash,
+            hasWork: physicalCircuitStore.project.components.length > 0,
+        });
         this._openSharedLink();
+        // A short pause lets the canvas draw first, so the tour opens over the real app.
+        if (firstVisit) this._tourTimer = setTimeout(() => this._openTour(), 700);
+    }
+
+    _openTour() {
+        markTourSeen(globalThis.localStorage);
+        this._tourOpen = true;
+    }
+
+    _closeTour(event) {
+        this._tourOpen = false;
+        if (event?.detail?.reason === 'lessons') this._openLessons();
     }
 
     async _openSharedLink() {
@@ -454,6 +475,7 @@ class CircuitApp extends LitElement {
 
     disconnectedCallback() {
         super.disconnectedCallback();
+        clearTimeout(this._tourTimer);
         physicalCircuitStore.removeEventListener('settings-change', this._settingsHandler);
         window.removeEventListener('elera-open-ai-settings', this._aiSettingsHandler);
         window.removeEventListener('elera-guide-project', this._guideProjectHandler);
@@ -904,6 +926,7 @@ class CircuitApp extends LitElement {
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._resetWires)}>${faIcon('rotateLeft')} Reset wires</button>
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._toggleAi)}>${faIcon('wand')} AI assistant</button>
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._openProjects)}>${faIcon('folder')} Projects</button>
+              <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._openTour)}>${faIcon('circleQuestion')} Quick tour</button>
               ${activityLog.enabled ? html`<button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._downloadActivityLog)}>${faIcon('download')} Download activity log</button>` : ''}
               <button class="toolbar-btn btn-action danger" @click=${event => this._runOverflowAction(event, this._clearProject)}>${faIcon('trash')} Clear circuit</button>
             </div>
@@ -920,6 +943,7 @@ class CircuitApp extends LitElement {
           title="Lessons and guided builds" aria-label="Learn"><span class="icon">${faIcon('graduation')}</span><span class="btn-label">Learn</span></button>
         <div class="account-cluster" aria-label="Account controls">
           <button class="toolbar-btn btn-action projects-btn" @click=${this._openProjects} title="Projects"><span class="icon">${faIcon('folder')}</span>Projects</button>
+          <button class="toolbar-btn btn-action icon-only help-btn" @click=${this._openTour} title="Quick tour: how Elera works" aria-label="Show the quick tour"><span class="icon">${faIcon('circleQuestion')}</span></button>
           <button class="toolbar-btn btn-action icon-only" @click=${this._openPreferences} title="Preferences" aria-label="Preferences"><span class="icon">${faIcon('gear')}</span></button>
           <button class="avatar" @click=${this._openLogin} title=${this._user ? `${this._user.name} (${this._syncStatus.message})` : 'Sign in'} aria-label=${this._user ? `Account: ${this._user.name}` : 'Sign in'}>
             ${this._user?.avatarUrl
@@ -950,6 +974,7 @@ class CircuitApp extends LitElement {
       <lessons-modal .open=${this._lessonsOpen} .completed=${this._completedLessons}
         .canGuideCurrent=${physicalCircuitStore.project.components.length > 0}
         @close=${() => { this._lessonsOpen = false; }} @start-lesson=${this._onStartLesson}></lessons-modal>
+      <onboarding-tour .open=${this._tourOpen} @close=${this._closeTour}></onboarding-tour>
       <ai-assistant @open-ai-settings=${this._openAiSettings} @panel-toggle=${event => { this._aiOpen = Boolean(event.detail?.open); }}></ai-assistant>
       <projects-modal></projects-modal>
       <login-modal

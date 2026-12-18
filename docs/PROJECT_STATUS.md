@@ -50,6 +50,13 @@ The **legacy schema-v2 engine** (`src/store.js`, `src/services/*`, `src/componen
 - A resistor, photoresistor or ceramic capacitor counts either way round in a lesson, and wires to its legs follow.
 - `test/lessons.test.js` checks that every lesson is a valid circuit whose footprints match their holes, that Show me completes every step, and that hints name the right leg and column.
 
+### First-run tour
+
+- A five-step tour (`src/components/onboarding-tour.js`, steps and pictures in `src/onboarding/tour.js`) opens once on a first visit with an empty canvas: placing parts, Auto Wire, telling tidy wires from messy ones, guided lessons, and running code. Nothing advances to the next step on its own.
+- Every picture is the app's own canvas in preview mode (`<circuit-canvas preview>`) drawing a real schema-4 project, built from the Blink lesson with the Uno moved beside the breadboard. A step plays by switching between real project states: the empty board and the LED seated in its holes; the same circuit before and after the real Auto Wire; a messy version (the same wires given manual routes that cross and run over the LED) and Clean's result; the Blink lesson's steps with the current part or wire marked; and the finished circuit with the LED lit and unlit through the canvas's `previewSimulation` property. Captions, the Clean / Auto Wire label and the sketch sit outside the picture as ordinary UI.
+- It can be skipped at any point (Skip tour, the close button, Esc or a click outside) and never opens again on its own (`elera_tour_seen` in `localStorage`). The help button beside Preferences, and Quick tour in the More menu, replay it. It does not open over a share link or a canvas that already has parts. With `prefers-reduced-motion` each step shows its last picture and stays; the messy-or-tidy step has a Messy / Tidy switch for comparing at the student's own pace.
+- `test/onboarding.test.js` checks that every picture is a valid circuit, that Auto Wire's picture only adds wires, that the messy routes really cross and run over the LED while Clean's have no crossings and square corners, and that the lesson pictures add one thing per step. `docs/images/onboarding/` holds screenshots of the running tour.
+
 ### Parts library
 
 - Every built-in part has a one-line description and a beginner note (`src/part-guide.js`); cards say how the part connects ("Plugs into breadboard", "Connect with wires", "Runs your code") and frame the artwork by its drawn size.
