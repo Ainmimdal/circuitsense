@@ -503,6 +503,49 @@ test('agent executes an approved model tool call and returns its result to the m
     assert.ok(events.some(event => event.type === 'tool-result' && event.status === 'done'));
 });
 
+test('one approval covers the rest of a request, a rejection or a new request asks again, and clearing always asks', async () => {
+    const store = emptyStore();
+    const place = (id, componentId) => ({
+        id, type: 'function',
+        function: { name: 'place_components', arguments: JSON.stringify({ components: [{ component_id: componentId }] }) },
+    });
+    const clear = id => ({ id, type: 'function', function: { name: 'clear_circuit', arguments: '{}' } });
+    const scripts = [
+        [[place('a1', 'arduino-uno')], [place('a2', 'led')], [clear('a3')], [place('a4', 'led')]],
+        [[place('b1', 'led')], [place('b2', 'resistor')], [place('b3', 'led')]],
+    ];
+    let script = [];
+    const request = async () => {
+        const calls = script.shift();
+        return calls
+            ? { message: { role: 'assistant', content: null, tool_calls: calls } }
+            : { message: { role: 'assistant', content: 'Done.' } };
+    };
+    const approvals = [];
+    let answers = [];
+    const agent = new EleraAiAgent({
+        store,
+        settings: { provider: 'deepseek', model: 'test', apiKey: 'key', actionMode: 'ask-before-apply' },
+        request,
+        approve: async approval => { approvals.push(approval.callId); return answers.shift() ?? true; },
+    });
+
+    script = scripts[0];
+    answers = [true, true];
+    await agent.run('Build an LED circuit');
+    // Asked for the first change and for clearing; the second and last placements ran without asking.
+    assert.deepEqual(approvals, ['a1', 'a3']);
+    assert.equal(store.project.components.length, 1);
+
+    approvals.length = 0;
+    script = scripts[1];
+    answers = [false, true];
+    await agent.run('Add an LED and a resistor');
+    // A rejection keeps asking; the next yes covers the rest of this request.
+    assert.deepEqual(approvals, ['b1', 'b2']);
+    assert.equal(store.project.components.length, 3);
+});
+
 test('suggest-only mode reports mutation tools without changing the circuit', async () => {
     const store = emptyStore();
     let round = 0;
