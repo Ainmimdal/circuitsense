@@ -19,6 +19,7 @@ import { billOfMaterials } from './components/lesson-guide.js';
 import { activityLog, logActivity } from './persistence/activity-log.js';
 import { installActivityHooks } from './persistence/activity-hooks.js';
 import { decodeShareHash, encodeShareHash, MAX_SHARE_LINK_LENGTH, publishedProjectId } from './persistence/share-link.js';
+import { TOOLBAR_FOLDS, findFoldLevel, foldClassesFor } from './core/toolbar-overflow.js';
 
 const COMPLETED_LESSONS_KEY = 'elera_completed_lessons';
 
@@ -98,7 +99,10 @@ class CircuitApp extends LitElement {
       }
       .spacer { flex: 1 1 auto; min-width: 12px; }
 
-      .toolbar { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; }
+      /* Nothing in the header shrinks: when it runs short of room, _fitToolbar() folds
+         items into the More menu (the fold-* classes below) instead of letting them overlap. */
+      .toolbar { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 0 auto; }
+      .header > :not(.spacer), .toolbar > * { flex-shrink: 0; }
       .tool-cluster, .mode-group, .account-cluster { display: flex; align-items: center; gap: 4px; }
       .tool-cluster {
         padding-right: 6px;
@@ -158,7 +162,8 @@ class CircuitApp extends LitElement {
       .toolbar-btn.ai-active { color: var(--text); border-color: var(--primary-hover); background: var(--primary); }
       .toolbar-btn.ai-active:hover { background: var(--primary-hover); }
       .toolbar-btn.danger:hover { color: var(--accent-ics); border-color: var(--accent-ics); background: transparent; }
-      .mode-overflow, .action-overflow { display: none; position: relative; }
+      .mode-overflow { display: none; position: relative; }
+      .action-overflow { display: block; position: relative; }
       .mode-overflow summary, .action-overflow summary { display: flex; align-items: center; gap: 7px; padding: 0 14px; list-style: none; }
       .mode-overflow summary::-webkit-details-marker, .action-overflow summary::-webkit-details-marker { display: none; }
       .mode-overflow[open] summary, .action-overflow[open] summary { color: var(--text); border-color: var(--panel-border); }
@@ -216,24 +221,27 @@ class CircuitApp extends LitElement {
       circuit-canvas { width: 100%; height: 100%; }
       .library-rail, .sidebar-scrim { display: none; }
 
-      @media (max-width: 1540px) {
-        .subtitle { display: none; }
-        .tool-cluster.secondary { display: none; }
-        .mode-group { display: none; }
-        .mode-overflow, .action-overflow { display: block; }
-      }
-
-      @media (max-width: 1180px) {
-        .tool-cluster.circuit-actions,
-        .tool-cluster.workspace { display: none; }
-      }
+      /* Folds, in the order TOOLBAR_FOLDS applies them (src/core/toolbar-overflow.js). */
+      .header.fold-subtitle .subtitle { display: none; }
+      .header.fold-files .tool-cluster.secondary { display: none; }
+      .header.fold-modes .mode-group { display: none; }
+      .header.fold-modes .mode-overflow { display: block; }
+      .header.fold-routes .tool-cluster.circuit-actions [data-fold="routes"] { display: none; }
+      .header.fold-circuit .tool-cluster.circuit-actions { display: none; }
+      .header.fold-workspace .tool-cluster.workspace { display: none; }
+      .header.fold-projects .account-cluster .projects-btn { display: none; }
+      .header.fold-logo-text .logo span { display: none; }
+      .header.fold-save .tool-cluster.history .toolbar-btn:not(.icon-only) { display: none; }
+      .header.fold-save .action-popover .phone-save { display: inline-flex; }
+      .header.fold-code .code-btn { display: none; }
+      .header.fold-labels .summary-label { display: none; }
+      .header.fold-labels .mode-overflow summary, .header.fold-labels .action-overflow summary { width: 34px; padding: 0; justify-content: center; }
+      .header.fold-learn-label .toolbar-btn.learn { width: 34px; padding: 0; }
+      .header.fold-learn-label .toolbar-btn.learn .btn-label { display: none; }
 
       @media (max-width: 900px) {
         .header { min-height: 52px; padding: 0 8px; gap: 8px; }
-        .logo span { display: none; }
         .logo-mark { width: 25px; height: 25px; }
-        .toolbar { flex: 0 1 auto; }
-        .account-cluster .projects-btn { display: none; }
         .canvas-wrapper.ai-open { margin-right: 0; }
         .sidebar-shell {
           position: absolute;
@@ -285,21 +293,9 @@ class CircuitApp extends LitElement {
         .header { gap: 6px; padding: 0 6px; }
         .spacer { min-width: 0; }
         .toolbar { gap: 4px; }
-        .toolbar > *, .header > * { flex-shrink: 0; }
-        .tool-cluster.history .toolbar-btn:not(.icon-only) { display: none; }
-        .action-overflow { display: block; }
-        .code-btn { display: none; }
-        .action-popover .phone-save { display: inline-flex; }
-        .mode-overflow summary, .action-overflow summary { width: 34px; padding: 0; justify-content: center; }
-        .summary-label { display: none; }
         .mode-popover { position: fixed; top: 52px; right: 8px; }
         .mode-overflow .mode-popover { left: 8px; right: auto; }
         .account-cluster { padding-left: 6px; }
-      }
-
-      @media (max-width: 380px) {
-        .toolbar-btn.learn { width: 34px; padding: 0; }
-        .toolbar-btn.learn .btn-label { display: none; }
       }
 
       /* On a phone the lesson guide is a bottom sheet; the canvas keeps the top part. */
@@ -360,6 +356,7 @@ class CircuitApp extends LitElement {
         accountService.addEventListener('change', this._accountHandler);
         projectLibrary.addEventListener('change', this._libraryHandler);
         installActivityHooks({ store: physicalCircuitStore, account: accountService });
+        if (this._header) this._headerObserver.observe(this._header);
         accountService.init().then(this._accountHandler);
         this._refreshCurrentProjectName();
         const firstVisit = shouldAutoShowTour({
@@ -370,6 +367,41 @@ class CircuitApp extends LitElement {
         this._openSharedLink();
         // A short pause lets the canvas draw first, so the tour opens over the real app.
         if (firstVisit) this._tourTimer = setTimeout(() => this._openTour(), 700);
+    }
+
+    firstUpdated() {
+        this._header = this.renderRoot.querySelector('.header');
+        this._foldLevel = 0;
+        // Runs before paint, so a fold never shows a frame of overlapping buttons.
+        this._headerObserver = new ResizeObserver(() => this._fitToolbar());
+        this._headerObserver.observe(this._header);
+        document.fonts?.ready.then(() => this._fitToolbar());
+    }
+
+    updated() {
+        // A label can change width (Save becomes Saved, an avatar appears), so check again.
+        if (this._header) this._fitToolbar();
+    }
+
+    // Folds header items into the More menu until the rest fits on one line. Nothing in
+    // the header shrinks, so the account controls run past the right edge exactly when
+    // the items need more room than the header has.
+    _fitToolbar() {
+        const header = this._header;
+        const lastItem = header?.querySelector('.account-cluster');
+        if (!lastItem || !header.isConnected) return;
+        const apply = level => {
+            const active = new Set(foldClassesFor(level));
+            for (const name of TOOLBAR_FOLDS) header.classList.toggle(name, active.has(name));
+        };
+        const fits = level => {
+            apply(level);
+            const box = header.getBoundingClientRect();
+            const limit = box.right - parseFloat(getComputedStyle(header).paddingRight || '0');
+            return lastItem.getBoundingClientRect().right <= limit + 0.5;
+        };
+        this._foldLevel = findFoldLevel({ current: this._foldLevel, fits });
+        apply(this._foldLevel);
     }
 
     _openTour() {
@@ -476,6 +508,7 @@ class CircuitApp extends LitElement {
     disconnectedCallback() {
         super.disconnectedCallback();
         clearTimeout(this._tourTimer);
+        this._headerObserver?.disconnect();
         physicalCircuitStore.removeEventListener('settings-change', this._settingsHandler);
         window.removeEventListener('elera-open-ai-settings', this._aiSettingsHandler);
         window.removeEventListener('elera-guide-project', this._guideProjectHandler);
@@ -898,8 +931,8 @@ class CircuitApp extends LitElement {
             <button class="toolbar-btn btn-action" @click=${this._showPartsList} title="List the parts this circuit needs"><span class="icon">${faIcon('listCheck')}</span>Parts</button>
           </div>
           <div class="tool-cluster circuit-actions" aria-label="Circuit actions">
-            <button class="toolbar-btn btn-action" @click=${this._cleanupWires} title="Clean wire routes"><span class="icon">${faIcon('wrench')}</span>Clean</button>
-            <button class="toolbar-btn btn-action" @click=${this._resetWires} title="Return all wires to automatic routing"><span class="icon">${faIcon('rotateLeft')}</span>Reset wires</button>
+            <button class="toolbar-btn btn-action" @click=${this._cleanupWires} title="Clean wire routes" data-fold="routes"><span class="icon">${faIcon('wrench')}</span>Clean</button>
+            <button class="toolbar-btn btn-action" @click=${this._resetWires} title="Return all wires to automatic routing" data-fold="routes"><span class="icon">${faIcon('rotateLeft')}</span>Reset wires</button>
             <button class="toolbar-btn btn-action" @click=${this._autoWireAll} title="Auto Wire"><span class="icon">${faIcon('bolt')}</span>Auto Wire</button>
             <button class="toolbar-btn btn-action" @click=${this._autoLayoutAll} title="Auto Layout"><span class="icon">${faIcon('wand')}</span>Auto Layout</button>
           </div>
