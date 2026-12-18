@@ -1,44 +1,121 @@
-// The first-run tour: its steps, when it opens by itself, and the circuits it
-// shows. Every picture in the tour is a real schema-4 project drawn by the
-// app's own canvas, so the scenes are built here with the same engine the
-// toolbar uses (Auto Wire, Clean, lesson steps). Pure, so it runs under Node.
-import { getLesson } from '../lessons/catalog.js';
-import { PhysicalCircuitStore } from '../physical/circuit-store.js';
-import { autoWirePhysicalStore } from '../physical/automation.js';
-import { componentRoutingObstacles, routeAllWires, surfaceRoutingObstacles } from '../physical/routing.js';
-import { buildLessonSteps, lessonBounds } from '../physical/lessons.js';
-import { normalizeEditorPreferences } from '../core/editor-preferences.js';
+// The first-run tour: its steps, when it opens by itself, and where the
+// spotlight and its tooltip go. Pure data and geometry, so it runs under Node.
 
 export const TOUR_SEEN_KEY = 'elera_tour_seen';
-export const TOUR_LESSON_ID = 'blink';
 
+// Each step points at real controls through their `data-tour` names. The
+// first name that is on screen wins, so a step still has something to light
+// up when a narrow window folds a button into the More menu. `folded` is
+// added to the text when the spotlight had to fall back to a later name.
+// Names inside the canvas (zoom, controls) are found through its shadow root.
+// `demo` names a small looping picture in the card for controls that are a
+// gesture rather than a button (see src/components/tour-demos.js).
 export const TOUR_STEPS = Object.freeze([
     Object.freeze({
-        id: 'place',
-        title: 'Drag parts onto the breadboard',
-        body: 'Pick a part from the library on the left and drop it on the breadboard. Its legs snap into the holes, so it always sits where a real one would.',
+        id: 'parts',
+        targets: ['library', 'library-rail'],
+        title: 'Your parts library',
+        body: 'Every part lives here: boards, LEDs, resistors, buttons, sensors and more. Drag one onto the canvas, or click it to drop it in.',
+        folded: 'On a small screen, this button opens the library.',
+    }),
+    Object.freeze({
+        id: 'canvas',
+        targets: ['canvas'],
+        title: 'Build on the canvas',
+        body: 'Parts snap into the breadboard holes, just like the real thing. Drag a part to move it somewhere else.',
     }),
     Object.freeze({
         id: 'wire',
-        title: 'Let Auto Wire connect them',
-        body: 'Press Auto Wire and Elera runs a wire from each part to the right Arduino pin, adding a resistor where an LED needs one. It never moves your parts.',
+        targets: ['canvas'],
+        demo: 'wire',
+        title: 'Draw a wire, with bends',
+        body: 'Click a pin, then click another pin to join them. On the way, click empty space to add a bend. Esc or a right-click cancels the wire.',
     }),
     Object.freeze({
-        id: 'tidy',
-        title: 'Spot tidy wires and messy ones',
-        body: 'Tidy wires run in straight lines with square corners, never cross each other and never pass over a part. If yours look tangled, press Clean and Elera reroutes them.',
+        id: 'reshape',
+        targets: ['canvas'],
+        demo: 'reshape',
+        title: 'Reshape a finished wire',
+        body: 'Double-click a wire to add a bend point, then drag the point where you want it. Double-click or right-click a point to remove it.',
     }),
     Object.freeze({
-        id: 'learn',
-        title: 'Learn one step at a time',
-        body: 'Open Learn to build a finished circuit step by step. Each step shows where the next part or wire goes and is checked as you do it.',
+        id: 'colour',
+        targets: ['canvas'],
+        demo: 'colour',
+        title: 'Wire colours',
+        body: 'New wires pick a colour for you: black for ground, red for power. Click a wire to select it and choose another colour from the swatches.',
+    }),
+    Object.freeze({
+        id: 'select',
+        targets: ['canvas'],
+        demo: 'select',
+        title: 'Select, rotate and delete',
+        body: 'Click a part to select it. Drag a box over empty space, or hold Shift, to pick several. R rotates, Delete removes, Ctrl+Z undoes.',
+    }),
+    Object.freeze({
+        id: 'view',
+        targets: ['zoom'],
+        demo: 'pan',
+        title: 'Zoom and move around',
+        body: 'Scroll to zoom toward the pointer, or use + and −. Hold the scroll wheel down and drag to pan. Fit brings the whole circuit back into view.',
+    }),
+    Object.freeze({
+        id: 'controls',
+        targets: ['controls'],
+        title: 'Forgot a shortcut?',
+        body: 'Open Controls any time for the full list of mouse and keyboard controls, and what the coloured dots on the breadboard mean.',
+    }),
+    Object.freeze({
+        id: 'auto-wire',
+        targets: ['auto-wire', 'more'],
+        title: 'Auto Wire',
+        body: 'Not sure where the wires go? Auto Wire connects each part to the right Arduino pin. It never moves your parts, and Undo takes it back.',
+        folded: 'On this screen size it is in the More menu.',
+    }),
+    Object.freeze({
+        id: 'clean',
+        targets: ['clean', 'more'],
+        title: 'Clean up messy wires',
+        body: 'If wires cross each other or run over parts, Clean reroutes them into tidy lines. Your connections stay exactly the same.',
+        folded: 'On this screen size it is in the More menu.',
+    }),
+    Object.freeze({
+        id: 'checks',
+        targets: ['checks'],
+        title: 'Checked as you build',
+        body: 'This bar spots problems as you work, like a wire that goes nowhere or two parts in the same hole. Click it to see the list and which part each one means.',
     }),
     Object.freeze({
         id: 'code',
+        targets: ['code', 'more'],
         title: 'Write code and press Run',
-        body: 'Open Code to write an Arduino sketch, then press Run. It runs on the circuit you built, right in your browser, so you can watch the LED blink.',
+        body: 'Open Code to write an Arduino sketch, then run it on the circuit you built, right in your browser.',
+        folded: 'On this screen size it is in the More menu.',
+    }),
+    Object.freeze({
+        id: 'ai',
+        targets: ['ai', 'more'],
+        title: 'Ask the AI assistant',
+        body: 'Describe a circuit or ask a question. The assistant can place and wire parts for you, and you choose whether it asks before changing your circuit.',
+        folded: 'On this screen size it is in the More menu.',
+    }),
+    Object.freeze({
+        id: 'learn',
+        targets: ['learn', 'more'],
+        title: 'Learn step by step',
+        body: 'New to electronics? Learn walks you through building real circuits one part at a time and checks each step for you.',
+        folded: 'On this screen size it is in the More menu.',
+    }),
+    Object.freeze({
+        id: 'help',
+        targets: ['help', 'more'],
+        title: 'See this tour again',
+        body: 'Press this button any time to replay the tour.',
+        folded: 'Quick tour in the More menu replays it.',
     }),
 ]);
+
+export const TOUR_DEMOS = Object.freeze(['wire', 'reshape', 'colour', 'select', 'pan']);
 
 // A share link already opens a circuit, and someone with parts on the canvas
 // has used Elera before; neither needs the tour pushed at them.
@@ -60,247 +137,70 @@ export function markTourSeen(storage) {
     }
 }
 
-// ---- The tour's circuits ----------------------------------------------------
+// ---- Spotlight geometry ----------------------------------------------------
 
-// A store of its own: never saved, routed on the spot, so the tour can run
-// the real toolbar commands without touching the student's circuit.
-function scratchStore(project) {
-    const store = new PhysicalCircuitStore({ load: false, routingWorker: null });
-    store.save = () => {};
-    store.importProject(structuredClone(project));
-    return store;
+// True when enough of the box is inside the viewport to point at.
+export function isOnScreen(rect, viewport) {
+    if (!rect || rect.width < 2 || rect.height < 2) return false;
+    const width = Math.min(rect.left + rect.width, viewport.width) - Math.max(rect.left, 0);
+    const height = Math.min(rect.top + rect.height, viewport.height) - Math.max(rect.top, 0);
+    return width >= Math.min(rect.width, 8) && height >= Math.min(rect.height, 8);
 }
 
-function withoutWires(project, keepComponent = () => true) {
-    return { ...structuredClone(project), components: project.components.filter(keepComponent).map(item => structuredClone(item)), wires: [] };
+// Picks the first candidate box that is on screen. `candidates` are
+// [{ name, rect }] in the step's order; returns { name, rect, folded } or null.
+export function pickTarget(candidates, viewport) {
+    const index = candidates.findIndex(candidate => isOnScreen(candidate.rect, viewport));
+    if (index < 0) return null;
+    return { ...candidates[index], folded: index > 0 };
 }
 
-// Lessons put the Uno under the breadboard; the tour's picture is wide, so the
-// same circuit is shown with the Uno moved to the breadboard's left.
-export function besideBoard(project, boardId = 'uno', gap = 16) {
-    const moved = structuredClone(project);
-    const board = moved.components.find(component => component.id === boardId);
-    const surface = surfaceRoutingObstacles(moved, { margin: 0 })[0];
-    const box = componentRoutingObstacles(moved, { margin: 0 }).find(item => item.id === boardId);
-    if (!board || !surface || !box || board.placement?.type !== 'free') return moved;
-    const { x, y } = board.placement.position;
-    board.placement.position = {
-        x: x + (surface.left - gap - box.right),
-        y: y + ((surface.top + surface.bottom) / 2 - (box.top + box.bottom) / 2),
-    };
-    return moved;
+// The lit cutout: the target grown by `padding`, kept inside the viewport.
+export function spotlightRect(rect, viewport, padding = 6) {
+    const left = Math.max(rect.left - padding, 2);
+    const top = Math.max(rect.top - padding, 2);
+    const right = Math.min(rect.left + rect.width + padding, viewport.width - 2);
+    const bottom = Math.min(rect.top + rect.height + padding, viewport.height - 2);
+    return { left, top, width: Math.max(right - left, 0), height: Math.max(bottom - top, 0) };
 }
 
-function routeLength(points) {
-    return points.slice(1).reduce((total, point, index) => total + Math.hypot(point.x - points[index].x, point.y - points[index].y), 0);
-}
+// Where the tooltip goes beside the spotlight. It tries below, above, right
+// and left in that order and takes the first side with room; with no room
+// anywhere (a target that fills the screen) it sits inside the target, at its
+// bottom. `arrow` is the arrow's offset along the touching edge.
+export function placeTooltip(hole, size, viewport, gap = 14, margin = 10) {
+    const clamp = (value, min, max) => Math.min(Math.max(value, min), Math.max(min, max));
+    const centreX = hole.left + hole.width / 2;
+    const centreY = hole.top + hole.height / 2;
+    const fitsX = x => x >= margin && x + size.width <= viewport.width - margin;
+    const fitsY = y => y >= margin && y + size.height <= viewport.height - margin;
+    const alongX = () => clamp(centreX - size.width / 2, margin, viewport.width - margin - size.width);
+    const alongY = () => clamp(centreY - size.height / 2, margin, viewport.height - margin - size.height);
 
-// What a beginner drawing wires by hand often ends up with: the same
-// connections as Auto Wire's, but straight across the board, over the LED and
-// over each other. Real wire objects with manual routes, drawn by the canvas.
-export function messyWiring(project, partId = 'led') {
-    const messy = structuredClone(project);
-    const part = componentRoutingObstacles(project, { margin: 0 }).find(box => box.id === partId);
-    if (!part) return messy;
-    const centre = { x: (part.left + part.right) / 2, y: (part.top + part.bottom) / 2 };
-    const routes = routeAllWires(project);
-    const longest = [...messy.wires]
-        .filter(wire => routes.get(wire.id))
-        .sort((a, b) => routeLength(routes.get(b.id)) - routeLength(routes.get(a.id)) || a.id.localeCompare(b.id))
-        .slice(0, 2);
-    longest.forEach((wire, index) => {
-        const points = routes.get(wire.id);
-        const from = points[0];
-        const side = index === 0 ? -1 : 1;
-        wire.route = {
-            mode: 'manual',
-            waypoints: [
-                { x: centre.x + side * 22, y: (from.y + centre.y) / 2 },
-                { x: centre.x - side * 4, y: centre.y - 3 },
-            ],
-        };
-    });
-    return messy;
-}
-
-// What Clean does in the app: every wire back to automatic routing.
-export function cleanWiring(project) {
-    const store = scratchStore(project);
-    store.transaction('clean-wire-routes', draft => {
-        for (const wire of draft.wires) wire.route = { mode: 'auto', waypoints: [] };
-    });
-    return structuredClone(store.project);
-}
-
-/**
- * The real project states each tour step switches between. `frames` are shown
- * in order (the last one is the step's finished picture); `fit` frames every
- * state of a step the same way so parts do not jump as the picture changes.
- */
-export function buildTourScenes({ lesson = getLesson(TOUR_LESSON_ID), preferences = normalizeEditorPreferences() } = {}) {
-    const target = besideBoard(lesson.build());
-    const isBoard = component => component.id === 'uno';
-    const led = target.components.find(component => component.definitionId === 'led');
-
-    // The student's own build: the board, then an LED dropped into the breadboard.
-    const empty = withoutWires(target, isBoard);
-    const placed = withoutWires(target, component => isBoard(component) || component === led);
-
-    const store = scratchStore(placed);
-    const result = autoWirePhysicalStore(store, { preferences });
-    if (result.status !== 'success') throw new Error(`Tour Auto Wire failed: ${result.status}`);
-    const wired = structuredClone(store.project);
-    const messy = messyWiring(wired, led.id);
-    const tidy = cleanWiring(messy);
-
-    const steps = buildLessonSteps(target);
-    const lessonFrames = steps.map((step, index) => {
-        const reached = new Set(steps.slice(0, index + 1).map(item => item.id));
-        return {
-            project: {
-                ...structuredClone(target),
-                surfaces: target.surfaces.filter(item => reached.has(item.id)),
-                components: target.components.filter(item => reached.has(item.id)),
-                wires: target.wires.filter(item => reached.has(item.id)),
-            },
-            highlight: step.kind === 'surface' ? null : step.id,
-            caption: `Step ${index + 1} of ${steps.length}: ${step.title}`,
-        };
-    });
-
-    const added = wired.components.length - placed.components.length;
-    const wiresAdded = `${wired.wires.length} ${plural(wired.wires.length, 'wire')}${added ? ` and ${added === 1 ? 'a resistor' : `${added} parts`}` : ''}`;
-
-    const scenes = {
-        place: {
-            fit: wired,
-            frames: [
-                { project: empty, caption: 'An Arduino Uno and an empty breadboard' },
-                { project: placed, highlight: led.id, caption: 'The LED\'s two legs sit in breadboard holes' },
-            ],
-        },
-        wire: {
-            fit: wired,
-            frames: [
-                { project: placed, caption: 'Before: nothing is connected yet' },
-                { project: wired, tool: 'autoWire', caption: `After Auto Wire: ${wiresAdded} added` },
-            ],
-        },
-        tidy: {
-            fit: wired,
-            frames: [
-                { project: messy, view: 'messy', caption: wiringCaption('Messy', messy, led.id) },
-                { project: tidy, view: 'tidy', tool: 'clean', caption: wiringCaption('After Clean', tidy, led.id) },
-            ],
-        },
-        learn: { fit: target, frames: lessonFrames, title: lesson.title },
-        code: {
-            fit: target,
-            frames: [
-                { project: target, simulation: { [led.id]: { value: false } }, caption: 'Running: LED off' },
-                { project: target, simulation: { [led.id]: { value: true, brightness: 1 } }, caption: 'Running: LED on' },
-            ],
-            code: sketchExcerpt(lesson.code),
-        },
-    };
-    for (const scene of Object.values(scenes)) scene.bounds = sceneBounds(scene.frames.map(frame => frame.project));
-    return scenes;
-}
-
-// One frame for every picture of a step, snug around the parts and every
-// wire the canvas draws, so nothing jumps or falls off the edge between frames.
-export function sceneBounds(projects, padding = 4) {
-    const boxes = projects.map(project => lessonBounds(project, padding)).filter(Boolean);
-    const points = projects.flatMap(project => projectRoutes(project).flat());
-    const xs = [...boxes.flatMap(box => [box.x, box.x + box.width]), ...points.flatMap(point => [point.x - padding, point.x + padding])];
-    const ys = [...boxes.flatMap(box => [box.y, box.y + box.height]), ...points.flatMap(point => [point.y - padding, point.y + padding])];
-    if (!xs.length) return null;
-    const x = Math.min(...xs), y = Math.min(...ys);
-    return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
-}
-
-function plural(count, word) {
-    return count === 1 ? word : `${word}s`;
-}
-
-// Says what the student should notice, from the routes the canvas really draws.
-export function wiringCaption(prefix, project, partId) {
-    const routes = projectRoutes(project);
-    const crossings = polylineCrossings(routes).length;
-    const box = componentRoutingObstacles(project, { margin: 0 }).find(item => item.id === partId);
-    const over = box ? routes.filter(points => polylineCrossesBox(points, box)).length : 0;
-    if (!crossings && !over) return `${prefix}: no wires cross and none runs over a part`;
-    const parts = [];
-    if (crossings) parts.push(`wires cross ${crossings} ${plural(crossings, 'time')}`);
-    if (over) parts.push(`${over} ${plural(over, 'wire')} ${over === 1 ? 'runs' : 'run'} over the LED`);
-    return `${prefix}: ${parts.join(', ')}`;
-}
-
-// The part of the sketch that makes the LED blink: loop() to the end.
-export function sketchExcerpt(code) {
-    const lines = String(code || '').split('\n');
-    const start = lines.findIndex(line => /^void loop\(/.test(line));
-    // Trailing comments are dropped so the lines fit beside the picture.
-    return (start >= 0 ? lines.slice(start) : lines).map(line => line.replace(/\s*\/\/.*$/, '')).join('\n').trimEnd();
-}
-
-// ---- Checks on the drawn wires -----------------------------------------------
-
-// The routes the canvas draws for a project, as polylines.
-export function projectRoutes(project) {
-    return [...routeAllWires(project).values()];
-}
-
-// Where segments of different wires cross. Wires that only touch at a shared
-// end are not counted, which is how two wires meet at one pin.
-export function polylineCrossings(lines) {
-    const crossings = [];
-    for (let a = 0; a < lines.length; a++) {
-        for (let b = a + 1; b < lines.length; b++) {
-            for (const [p1, p2] of segments(lines[a])) {
-                for (const [q1, q2] of segments(lines[b])) {
-                    const hit = segmentIntersection(p1, p2, q1, q2);
-                    if (hit) crossings.push(hit);
-                }
-            }
-        }
-    }
-    return crossings;
-}
-
-// True when a wire runs across the part: a segment that enters the box from
-// outside and leaves it again, rather than one that ends at a leg inside it.
-export function polylineCrossesBox(points, box) {
-    const inside = point => point.x > box.left && point.x < box.right && point.y > box.top && point.y < box.bottom;
-    const edges = [
-        [{ x: box.left, y: box.top }, { x: box.right, y: box.top }], [{ x: box.right, y: box.top }, { x: box.right, y: box.bottom }],
-        [{ x: box.right, y: box.bottom }, { x: box.left, y: box.bottom }], [{ x: box.left, y: box.bottom }, { x: box.left, y: box.top }],
+    const options = [
+        { side: 'bottom', y: hole.top + hole.height + gap, x: alongX },
+        { side: 'top', y: hole.top - gap - size.height, x: alongX },
+        { side: 'right', x: hole.left + hole.width + gap, y: alongY },
+        { side: 'left', x: hole.left - gap - size.width, y: alongY },
     ];
-    return segments(points).some(([start, end]) => !inside(start) && !inside(end)
-        && edges.filter(([a, b]) => segmentIntersection(start, end, a, b)).length >= 2);
+    for (const option of options) {
+        const vertical = option.side === 'bottom' || option.side === 'top';
+        const x = vertical ? option.x() : option.x;
+        const y = vertical ? option.y : option.y();
+        if (!fitsX(x) || !fitsY(y)) continue;
+        const arrow = vertical
+            ? clamp(centreX - x, 18, size.width - 18)
+            : clamp(centreY - y, 18, size.height - 18);
+        return { side: option.side, x: round(x), y: round(y), arrow: round(arrow) };
+    }
+    return {
+        side: 'inside',
+        x: round(alongX()),
+        y: round(clamp(hole.top + hole.height - size.height - margin * 2, margin, viewport.height - margin - size.height)),
+        arrow: 0,
+    };
 }
 
-export function isOrthogonal(points) {
-    return segments(points).every(([start, end]) => Math.abs(start.x - end.x) < 1e-6 || Math.abs(start.y - end.y) < 1e-6);
-}
-
-function segments(points) {
-    return points.slice(1).map((point, index) => [points[index], point]);
-}
-
-function segmentIntersection(p1, p2, q1, q2) {
-    const r = { x: p2.x - p1.x, y: p2.y - p1.y };
-    const s = { x: q2.x - q1.x, y: q2.y - q1.y };
-    const denominator = r.x * s.y - r.y * s.x;
-    if (Math.abs(denominator) < 1e-9) return null;
-    const qp = { x: q1.x - p1.x, y: q1.y - p1.y };
-    const t = (qp.x * s.y - qp.y * s.x) / denominator;
-    const u = (qp.x * r.y - qp.y * r.x) / denominator;
-    const inside = value => value > 1e-6 && value < 1 - 1e-6;
-    return inside(t) && inside(u) ? { x: round(p1.x + t * r.x), y: round(p1.y + t * r.y) } : null;
-}
-
-function round(value, places = 2) {
-    const factor = 10 ** places;
-    return Math.round(value * factor) / factor;
+function round(value) {
+    return Math.round(value * 100) / 100;
 }

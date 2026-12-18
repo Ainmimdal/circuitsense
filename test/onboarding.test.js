@@ -1,29 +1,54 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
-    TOUR_SEEN_KEY, TOUR_STEPS, besideBoard, buildTourScenes, cleanWiring, isOrthogonal, markTourSeen, messyWiring,
-    polylineCrossesBox, polylineCrossings, projectRoutes, sceneBounds, shouldAutoShowTour, sketchExcerpt,
+    TOUR_DEMOS, TOUR_SEEN_KEY, TOUR_STEPS, isOnScreen, markTourSeen, pickTarget, placeTooltip, shouldAutoShowTour, spotlightRect,
 } from '../src/onboarding/tour.js';
-import { getLesson } from '../src/lessons/catalog.js';
-import { componentRoutingObstacles } from '../src/physical/routing.js';
-import { validatePhysicalProject } from '../src/physical/validation.js';
+
+const viewport = { width: 1280, height: 800 };
+const rect = (left, top, width, height) => ({ left, top, width, height });
 
 function memoryStorage(initial = {}) {
     const values = new Map(Object.entries(initial));
     return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)) };
 }
 
-const scenes = buildTourScenes({ preferences: { autoWireLedResistors: true } });
-const ledBox = project => componentRoutingObstacles(project, { margin: 0 }).find(box => box.id === 'led');
-
-test('the tour is short and covers the five things a beginner needs first', () => {
-    assert.deepEqual(TOUR_STEPS.map(step => step.id), ['place', 'wire', 'tidy', 'learn', 'code']);
+test('the tour points at the real controls a beginner needs first, briefly', () => {
+    assert.deepEqual(TOUR_STEPS.map(step => step.id), [
+        'parts', 'canvas', 'wire', 'reshape', 'colour', 'select', 'view', 'controls',
+        'auto-wire', 'clean', 'checks', 'code', 'ai', 'learn', 'help',
+    ]);
     for (const step of TOUR_STEPS) {
+        assert.ok(step.targets.length >= 1, step.id);
         assert.ok(step.title.length <= 40, step.id);
-        assert.ok(step.body.split(/\s+/).length <= 40, `${step.id} body is too long to read at a glance`);
-        assert.ok(scenes[step.id]?.frames.length >= 2, `${step.id} has real project states to switch between`);
+        assert.ok(step.body.split(/\s+/).length <= 35, `${step.id} body is too long to read at a glance`);
+        if (step.targets.length > 1) assert.ok(step.folded, `${step.id} explains where its control went`);
     }
+});
+
+test('every target the tour names exists in the app', () => {
+    const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+    const app = read('../src/circuit-app.js');
+    // The canvas keeps its own controls in its shadow root; the tour looks there
+    // because the app marks <circuit-canvas> as a tour host.
+    const markup = app + read('../src/components/circuit-canvas.js');
+    assert.match(app, /<circuit-canvas data-tour-host/);
+    const names = new Set(TOUR_STEPS.flatMap(step => step.targets));
+    for (const name of names) {
+        assert.equal(markup.split(`data-tour="${name}"`).length - 1, 1, `exactly one data-tour="${name}" in the app and canvas`);
+    }
+});
+
+test('the canvas controls are all covered, gestures with a picture', () => {
+    const text = TOUR_STEPS.map(step => `${step.title} ${step.body}`).join(' ');
+    for (const control of [/bend/i, /drag the point/i, /colour/i, /Shift/, /rotates/, /Delete/, /Ctrl\+Z/, /zoom/i, /pan/i, /Fit/, /Esc/]) {
+        assert.match(text, control);
+    }
+    const demos = TOUR_STEPS.filter(step => step.demo).map(step => step.demo);
+    assert.deepEqual([...demos].sort(), [...TOUR_DEMOS].sort(), 'every picture is used once');
+    const pictures = readFileSync(new URL('../src/components/tour-demos.js', import.meta.url), 'utf8');
+    for (const demo of TOUR_DEMOS) assert.match(pictures, new RegExp(`\\b${demo}: ${demo}Demo\\b`), demo);
 });
 
 test('the tour opens by itself once, on a fresh canvas only', () => {
@@ -44,104 +69,47 @@ test('storage that refuses access never traps the student in the tour', () => {
     assert.equal(shouldAutoShowTour({ storage: null }), true);
 });
 
-test('every picture is a real schema-4 project with its parts seated in breadboard holes', () => {
-    for (const [id, scene] of Object.entries(scenes)) {
-        for (const [index, frame] of scene.frames.entries()) {
-            assert.equal(frame.project.schemaVersion, 4, `${id}[${index}]`);
-            const { errors } = validatePhysicalProject(frame.project);
-            assert.deepEqual(errors, [], `${id}[${index}] is a valid circuit`);
-            const led = frame.project.components.find(component => component.definitionId === 'led');
-            if (led) assert.equal(led.placement.type, 'surface', `${id}[${index}] LED sits in the breadboard`);
-            assert.ok(frame.caption, `${id}[${index}] says what it shows`);
-        }
-        assert.ok(scene.bounds.width > 0 && scene.bounds.height > 0, `${id} has one frame for all its pictures`);
-    }
+test('a control folded away or slid off screen is skipped for the next one', () => {
+    assert.equal(isOnScreen(rect(0, 0, 0, 0), viewport), false, 'display: none');
+    assert.equal(isOnScreen(rect(-320, 52, 310, 700), viewport), false, 'the library slid off to the left');
+    assert.equal(isOnScreen(rect(10, 64, 34, 34), viewport), true);
+
+    const picked = pickTarget([
+        { name: 'auto-wire', rect: rect(0, 0, 0, 0) },
+        { name: 'more', rect: rect(600, 10, 80, 30) },
+    ], viewport);
+    assert.equal(picked.name, 'more');
+    assert.equal(picked.folded, true);
+    assert.equal(pickTarget([{ name: 'clean', rect: rect(500, 10, 70, 30) }], viewport).folded, false);
+    assert.equal(pickTarget([{ name: 'clean', rect: null }], viewport), null);
 });
 
-test('placing a part adds it to the board without wires, and Auto Wire then connects it', () => {
-    const [empty, placed] = scenes.place.frames.map(frame => frame.project);
-    assert.ok(!empty.components.some(component => component.definitionId === 'led'));
-    assert.equal(placed.components.length, empty.components.length + 1);
-    assert.equal(placed.wires.length, 0);
-    assert.equal(scenes.place.frames[1].highlight, 'led', 'the new part is marked');
-
-    const [before, after] = scenes.wire.frames.map(frame => frame.project);
-    assert.deepEqual(before, placed);
-    assert.equal(scenes.wire.frames[1].tool, 'autoWire');
-    assert.ok(after.wires.length >= 2, 'Auto Wire added wires');
-    assert.ok(after.wires.every(wire => wire.route.mode === 'auto'));
-    // Auto Wire never moves parts.
-    for (const component of before.components) {
-        assert.deepEqual(after.components.find(item => item.id === component.id).placement, component.placement);
-    }
-    assert.match(scenes.wire.frames[1].caption, new RegExp(`${after.wires.length} wires`));
+test('the spotlight pads its target but stays inside the window', () => {
+    assert.deepEqual(spotlightRect(rect(100, 100, 50, 20), viewport), rect(94, 94, 62, 32));
+    assert.deepEqual(spotlightRect(rect(0, 0, 1280, 800), viewport), rect(2, 2, 1276, 796));
 });
 
-test('the messy wiring breaks every rule and Clean\'s result keeps them all', () => {
-    const [messy, tidy] = scenes.tidy.frames.map(frame => frame.project);
-    assert.deepEqual(scenes.tidy.frames.map(frame => frame.view), ['messy', 'tidy']);
-    assert.deepEqual(messy.wires.map(wire => [wire.id, wire.from, wire.to]), tidy.wires.map(wire => [wire.id, wire.from, wire.to]),
-        'the same connections, only routed differently');
-    assert.deepEqual(messy.components, tidy.components, 'Clean only touches routes');
+test('the card sits beside the lit control with its arrow pointing at it', () => {
+    const size = { width: 330, height: 180 };
+    const button = spotlightRect(rect(900, 10, 90, 32), viewport);
+    const below = placeTooltip(button, size, viewport);
+    assert.equal(below.side, 'bottom');
+    assert.ok(below.y > button.top + button.height);
+    assert.ok(Math.abs(below.x + below.arrow - (button.left + button.width / 2)) < 1, 'arrow under the button');
 
-    const messyRoutes = projectRoutes(messy);
-    assert.ok(polylineCrossings(messyRoutes).length >= 1, 'messy wires cross');
-    assert.ok(messyRoutes.some(points => !isOrthogonal(points)), 'messy wires cut corners');
-    assert.ok(messyRoutes.some(points => polylineCrossesBox(points, ledBox(messy))), 'a messy wire runs over the LED');
+    const bar = spotlightRect(rect(276, 766, 1004, 34), viewport);
+    assert.equal(placeTooltip(bar, size, viewport).side, 'top');
 
-    const tidyRoutes = projectRoutes(tidy);
-    assert.equal(polylineCrossings(tidyRoutes).length, 0, 'tidy wires never cross');
-    assert.ok(tidyRoutes.every(isOrthogonal), 'tidy wires only use square corners');
-    assert.ok(!tidyRoutes.some(points => polylineCrossesBox(points, ledBox(tidy))), 'tidy wires stay off the LED');
-    assert.ok(tidy.wires.every(wire => wire.route.mode === 'auto'));
-    assert.deepEqual(scenes.wire.frames[1].project.wires, tidy.wires, 'Clean gives back Auto Wire\'s own routes');
-});
+    const library = spotlightRect(rect(0, 52, 276, 748), viewport);
+    const beside = placeTooltip(library, size, viewport);
+    assert.equal(beside.side, 'right');
+    assert.ok(beside.x >= library.left + library.width);
 
-test('messyWiring and cleanWiring are real route changes on wire objects', () => {
-    const wired = scenes.wire.frames[1].project;
-    const messy = messyWiring(wired, 'led');
-    assert.ok(messy.wires.some(wire => wire.route.mode === 'manual' && wire.route.waypoints.length));
-    assert.ok(cleanWiring(messy).wires.every(wire => wire.route.mode === 'auto' && !wire.route.waypoints.length));
-    assert.notEqual(messy, wired, 'the original project is not changed');
-    assert.ok(wired.wires.every(wire => wire.route.mode === 'auto'));
-});
+    const corner = placeTooltip(spotlightRect(rect(1240, 10, 30, 30), viewport), size, viewport);
+    assert.ok(corner.x + size.width <= viewport.width - 10, 'never runs off the right edge');
 
-test('the lesson step builds the Blink lesson one checked step at a time', () => {
-    const frames = scenes.learn.frames;
-    const target = besideBoard(getLesson('blink').build());
-    const total = target.surfaces.length + target.components.length + target.wires.length;
-    assert.equal(frames.length, total);
-    frames.forEach((frame, index) => {
-        const count = frame.project.surfaces.length + frame.project.components.length + frame.project.wires.length;
-        assert.equal(count, index + 1, 'each step adds one thing');
-        assert.match(frame.caption, new RegExp(`^Step ${index + 1} of ${total}: `));
-    });
-    assert.deepEqual(frames.at(-1).project.wires, target.wires);
-});
-
-test('the code step blinks the real LED and shows the lesson\'s loop', () => {
-    const states = scenes.code.frames.map(frame => frame.simulation.led.value);
-    assert.deepEqual(states, [false, true]);
-    assert.match(scenes.code.code, /^void loop\(\) \{/);
-    assert.match(scenes.code.code, /digitalWrite\(LED_PIN, HIGH\);/);
-    assert.ok(!scenes.code.code.includes('//'), 'comments are dropped so lines fit');
-    assert.equal(sketchExcerpt('int x;\nvoid loop() {\n  go(); // note\n}'), 'void loop() {\n  go();\n}');
-});
-
-test('the tour shows the Uno beside the breadboard so the picture is wide', () => {
-    const moved = besideBoard(getLesson('blink').build());
-    const [board] = componentRoutingObstacles(moved, { margin: 0 }).filter(box => box.id === 'uno');
-    const breadboard = moved.surfaces[0].transform;
-    assert.ok(board.right <= breadboard.x, 'the Uno sits left of the breadboard');
-    const bounds = sceneBounds([moved]);
-    assert.ok(bounds.width > bounds.height * 2);
-});
-
-test('crossing helpers count real crossings only', () => {
-    // Wires that meet at an end do not count as crossing.
-    assert.equal(polylineCrossings([[{ x: 0, y: 0 }, { x: 10, y: 0 }], [{ x: 10, y: 0 }, { x: 10, y: 10 }]]).length, 0);
-    assert.deepEqual(polylineCrossings([[{ x: 0, y: 0 }, { x: 10, y: 10 }], [{ x: 0, y: 10 }, { x: 10, y: 0 }]]), [{ x: 5, y: 5 }]);
-    const box = { left: 4, right: 6, top: 4, bottom: 6 };
-    assert.equal(polylineCrossesBox([{ x: 0, y: 5 }, { x: 10, y: 5 }], box), true);
-    assert.equal(polylineCrossesBox([{ x: 0, y: 5 }, { x: 5, y: 5 }], box), false, 'a wire ending at a leg inside the part is fine');
+    const canvas = spotlightRect(rect(0, 52, 1280, 748), viewport);
+    const inside = placeTooltip(canvas, size, viewport);
+    assert.equal(inside.side, 'inside', 'a target that fills the window keeps the card on top of it');
+    assert.ok(inside.y + size.height <= viewport.height);
 });
