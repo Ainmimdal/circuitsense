@@ -1,16 +1,21 @@
 name: Compile server
 
-# Builds the compile server image and compiles a real sketch through it.
+# Builds the compile server image and compiles a real sketch through it. On main, the tested image
+# is published to ghcr.io/ainmimdal/elera-compile, which Azure Container Apps runs (docs/COMPILE_SERVER.md).
 on:
   pull_request:
     paths: ['server/compile-server/**', '.github/workflows/compile-server.yml']
   push:
     branches: [main]
     paths: ['server/compile-server/**', '.github/workflows/compile-server.yml']
+  workflow_dispatch:
 
 jobs:
   image:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t elera-compile server/compile-server
@@ -39,3 +44,11 @@ jobs:
           echo "$tiny" | head -c 200
           echo "$tiny" | grep -q '"hex":":10'
           docker stop compile
+      - name: Publish the image
+        if: github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for tag in latest "${GITHUB_SHA::7}"; do
+            docker tag elera-compile "ghcr.io/ainmimdal/elera-compile:$tag"
+            docker push "ghcr.io/ainmimdal/elera-compile:$tag"
+          done
