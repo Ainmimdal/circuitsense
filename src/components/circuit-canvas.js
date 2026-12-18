@@ -26,6 +26,10 @@ import { faIcon } from '../utils/fa-icons.js';
 
 const CAMERA = Object.freeze({ pixelsPerMillimetre: 5.2, minZoom: 0.42, maxZoom: 2.5 });
 const CSS_PIXELS_PER_INCH = 96;
+// How close (mm) the pointer must be to a breadboard hole to wire it: a little
+// beyond the hole on open board, the hole itself where a part's artwork covers it.
+const HOLE_HOVER_DISTANCE = 1.18;
+const HOLE_UNDER_PART_DISTANCE = .9;
 const MILLIMETRES_PER_CSS_PIXEL = 25.4 / CSS_PIXELS_PER_INCH;
 Konva.dragButtons = [0];
 
@@ -2168,6 +2172,16 @@ class CircuitCanvas extends LitElement {
         group.on('click tap', event => {
             if (!isPrimaryPointer(event)) return;
             event.cancelBubble = true;
+            // A part's artwork covers the breadboard holes around its legs.
+            // Clicking one of them wires that hole (or the nearest free hole in
+            // its strip) instead of selecting the part; Shift-click still selects.
+            if (!event.evt?.shiftKey && !this._simulation && event.target?.hasName?.('component-body')) {
+                const hole = this._holeAt(this._pointerWorld(), HOLE_UNDER_PART_DISTANCE);
+                if (hole) {
+                    this._activateTerminal(surfaceHoleRef(hole.surfaceId, hole.holeId));
+                    return;
+                }
+            }
             this._selectComponent(component.id, {
                 additive: Boolean(event.evt?.shiftKey),
                 toggle: Boolean(event.evt?.shiftKey),
@@ -2534,15 +2548,9 @@ class CircuitCanvas extends LitElement {
             this._renderInteractionLayer();
             return;
         }
-        let nextHover = null;
-        // Later surfaces are drawn on top, so they win the hover like they win snapping.
-        for (const surface of [...this.store.project.surfaces].reverse()) {
-            const nearest = nearestHole(surface, this._lastPointerWorld, { maxDistance: 1.18 });
-            if (nearest) {
-                nextHover = { surfaceId: surface.id, holeId: nearest.hole.id };
-                break;
-            }
-        }
+        // Over a part, only the hole itself counts, so the part can still be grabbed between holes.
+        const overPart = Boolean(event?.target?.hasName?.('component-body'));
+        const nextHover = this._holeAt(this._lastPointerWorld, overPart ? HOLE_UNDER_PART_DISTANCE : HOLE_HOVER_DISTANCE);
         const changed = JSON.stringify(nextHover) !== JSON.stringify(this._hoveredHole);
         this._hoveredHole = nextHover;
         if (changed && !this._hoveredTerminalRef) {
@@ -2553,6 +2561,16 @@ class CircuitCanvas extends LitElement {
         }
         if (changed || this.interaction.state.type === 'drawing-wire') this._renderInteractionLayer();
         this.stage.container().style.cursor = nextHover || this._hoveredTerminalRef ? 'crosshair' : '';
+    }
+
+    /** The breadboard hole at a world point, if any. */
+    _holeAt(world, maxDistance) {
+        // Later surfaces are drawn on top, so they win the hover like they win snapping.
+        for (const surface of [...this.store.project.surfaces].reverse()) {
+            const nearest = nearestHole(surface, world, { maxDistance });
+            if (nearest) return { surfaceId: surface.id, holeId: nearest.hole.id };
+        }
+        return null;
     }
 
     _onStageDown(event) {
@@ -2673,7 +2691,7 @@ class CircuitCanvas extends LitElement {
                 : result === 'completed'
                     ? 'Wire added. Drag a segment to adjust it, or use Clean to route it automatically.'
                     : result === 'blocked'
-                        ? 'That breadboard hole is occupied. Choose a free hole in the required strip.'
+                        ? 'Every hole in that breadboard strip is already used. Pick a hole in another strip.'
                     : 'Click a pin to start another wire.';
         this.requestUpdate();
     }

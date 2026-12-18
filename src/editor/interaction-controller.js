@@ -81,16 +81,25 @@ function legalWireEndpoint(project, ref, additionallyReserved = null) {
     const states = buildBreadboardHoleStates(project);
     if (ref?.type === 'surface-hole') {
         const key = `${ref.surfaceId}:${ref.holeId}`;
-        return states.get(key)?.state === HOLE_OCCUPANCY.FREE && key !== additionallyReserved ? ref : null;
+        if (states.get(key)?.state === HOLE_OCCUPANCY.FREE && key !== additionallyReserved) return ref;
+        // A leg or wire already fills this hole. Beginners click it anyway to
+        // wire that part, so use the nearest free hole in the same strip.
+        const surface = project.surfaces.find(item => item.id === ref.surfaceId);
+        return nearestFreeHoleInStrip(surface, ref.holeId, states, additionallyReserved);
     }
     if (ref?.type !== 'component-pin') return ref;
     const component = project.components.find(item => item.id === ref.componentId);
     if (component?.placement?.type !== 'surface') return ref;
     const surface = project.surfaces.find(item => item.id === component.placement.surfaceId);
+    return nearestFreeHoleInStrip(surface, component.placement.bindings?.[ref.pinId], states, additionallyReserved);
+}
+
+/** The free hole closest to `holeId` that is wired to it inside the breadboard. */
+function nearestFreeHoleInStrip(surface, holeId, states, additionallyReserved) {
     const definition = getSurfaceDefinition(surface);
-    const mountedHole = definition?.getHole(component.placement.bindings?.[ref.pinId]);
+    const mountedHole = definition?.getHole(holeId);
     if (!mountedHole) return null;
-    const holeId = definition.getGroupHoles(mountedHole.electricalGroup)
+    const freeHoleId = definition.getGroupHoles(mountedHole.electricalGroup)
         .filter(candidate => {
             const key = `${surface.id}:${candidate}`;
             return key !== additionallyReserved && states.get(key)?.state === HOLE_OCCUPANCY.FREE;
@@ -99,7 +108,7 @@ function legalWireEndpoint(project, ref, additionallyReserved = null) {
             const left = definition.getHole(a), right = definition.getHole(b);
             return distance(left, mountedHole) - distance(right, mountedHole) || String(a).localeCompare(String(b), undefined, { numeric: true });
         })[0];
-    return holeId ? surfaceHoleRef(surface.id, holeId) : null;
+    return freeHoleId ? surfaceHoleRef(surface.id, freeHoleId) : null;
 }
 
 export class InteractionController extends EventTarget {
