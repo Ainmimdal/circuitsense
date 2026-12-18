@@ -38,7 +38,7 @@ Targets for the report (confirm with your supervisor): at least 80% of participa
 
 - A laptop with a mouse (trackpads make dragging harder and would measure the trackpad, not Elera), Chrome or Edge, screen at 1366x768 or larger.
 - Elera open on the deployed site in a fresh private window for each participant, so no earlier project or tutorial state carries over.
-- **AI key (for T4).** Before each participant, open the AI assistant, enter your own API key and pick the model. Leave the action mode on "Ask before applying". The key stays in that browser session only, so it has to be entered again in every new private window. Participants never see or handle the key. Close the window after the session so the key is cleared.
+- **AI assistant (for T4).** T4 uses the free AI model built into Elera, which is selected by default, so nobody needs an API key. Before each participant, open the AI assistant, send "hello" to check that it answers, then clear the chat. Leave the action mode on "Ask before applying".
 - **Task 2 circuit.** Prepare once: build the Blink circuit and delete the wire from the LED's short leg (C) to the ground rail. Elera then warns that the LED's pin C is not connected. Use the "Copy a link to this circuit" button and keep the link. Open it in a new tab just before T2.
 - **Task 5 picture.** Put a clear photo of a small three-pin module (for example a sound sensor with pins labelled VCC, GND and OUT) on the desktop as `module.png`.
 - Sound on.
