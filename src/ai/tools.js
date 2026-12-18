@@ -9,9 +9,15 @@ import {
 } from '../core/pin-capabilities.js';
 import { arrangePhysicalStore, autoWirePhysicalStore, routePhysicalStore } from '../physical/automation.js';
 import { getSurfaceDefinition, holeWorldPosition } from '../physical/breadboard.js';
+import { ConnectivityResolver } from '../physical/connectivity.js';
 import { defaultFootprintForComponent, getFootprintDefinition } from '../physical/footprints.js';
 import { createComponentInstance } from '../physical/model.js';
-import { BreadboardSnapSolver } from '../physical/placement.js';
+import {
+    BreadboardSnapSolver,
+    buildBreadboardHoleStates,
+    freeHoleInPinStrip,
+    HOLE_OCCUPANCY,
+} from '../physical/placement.js';
 import { validatePhysicalProject } from '../physical/validation.js';
 import { circuitPinMap, currentSketch, sketchBoard } from './context.js';
 
@@ -211,6 +217,89 @@ function connectionCompatibility(project, from, to) {
             `${toComponent.id}.${to.pinId} (${toRole}).`);
     }
     return warnings;
+}
+
+/**
+ * A free hole in a strip that holds nothing yet, nearest to `nearHoleId`, so the
+ * student can move a crowded part there. Null when the board has no empty strip.
+ */
+function emptyStripHole(surface, nearHoleId, holeStates) {
+    const definition = getSurfaceDefinition(surface);
+    const near = definition?.getHole(nearHoleId);
+    if (!near) return null;
+    const used = new Set([...holeStates.values()]
+        .filter(state => state.surfaceId === surface.id && state.state !== HOLE_OCCUPANCY.FREE)
+        .map(state => state.electricalGroup));
+    return definition.holes
+        .filter(hole => hole.zone === 'terminal' && !used.has(hole.electricalGroup))
+        .sort((a, b) => Math.hypot(a.x - near.x, a.y - near.y) - Math.hypot(b.x - near.x, b.y - near.y) ||
+            String(a.id).localeCompare(String(b.id), undefined, { numeric: true }))[0]?.id || null;
+}
+
+/**
+ * Where a wire to this pin really plugs in. A leg on the breadboard already fills its
+ * hole, so the wire goes into the nearest free hole of the same connected row, like a
+ * real jumper. A part off the breadboard takes the wire straight on its pin.
+ */
+function wireEndForPin(draft, ref, reserved) {
+    const component = draft.components.find(item => item.id === ref.componentId);
+    if (component?.placement?.type !== 'surface') return { ref, hole: null };
+    const holeStates = buildBreadboardHoleStates(draft, { includeMountedPinWireEndpoints: true });
+    const hole = freeHoleInPinStrip(draft, ref.componentId, ref.pinId, { reserved, holeStates });
+    const legHole = component.placement.bindings?.[ref.pinId];
+    if (hole) {
+        reserved.add(`${hole.surfaceId}:${hole.holeId}`);
+        return { ref: hole, hole: { instanceId: ref.componentId, pinId: ref.pinId, legHole, wireHole: hole.holeId } };
+    }
+    const surface = draft.surfaces.find(item => item.id === component.placement.surfaceId);
+    const name = getComponentDef(component.definitionId)?.name || component.definitionId;
+    const spare = surface && emptyStripHole(surface, legHole, holeStates);
+    throw new Error(`Connection rejected: the row of breadboard hole ${legHole} (${ref.componentId}.${ref.pinId}) has no free hole for a wire. ` +
+        (spare
+            ? `Breadboard hole ${spare} is in an empty row: move ${name} (${ref.componentId}) so this leg sits in a row with free holes, then connect again.`
+            : `The breadboard has no empty row left: move ${name} (${ref.componentId}) off the breadboard, then connect again.`));
+}
+
+/** Tell the model which holes its wires went into, so it does not retry or move them. */
+function breadboardHoleReport(holes) {
+    if (!holes.length) return {};
+    return {
+        breadboardHoles: holes,
+        breadboardNote: holes.map(item => `${item.instanceId}.${item.pinId} sits in hole ${item.legHole}, ` +
+            `so its wire went into ${item.wireHole} in the same connected row.`).join(' ') +
+            ' These connections are done; do not move or redo them.',
+    };
+}
+
+/**
+ * Validate and add wires to a draft project. Connections that are already joined
+ * (by a wire or by the breadboard's own strips) are skipped. Throws, leaving the
+ * caller's store untouched, when any connection is not allowed.
+ */
+function addConnectionsToDraft(draft, connections) {
+    const wires = [];
+    const warnings = [];
+    const breadboardHoles = [];
+    const reserved = new Set();
+    for (const [index, item] of connections.entries()) {
+        const from = requireKnownPin(draft, String(item.fromInstanceId || ''), String(item.fromPin || ''));
+        const to = requireKnownPin(draft, String(item.toInstanceId || ''), String(item.toPin || ''));
+        if (sameRef(from, to)) throw new TypeError('A wire cannot connect a pin to itself.');
+        if (hasEquivalentWire(draft, from, to) || new ConnectivityResolver(draft).areConnected(from, to)) continue;
+        warnings.push(...connectionCompatibility(draft, from, to));
+        const fromEnd = wireEndForPin(draft, from, reserved);
+        const toEnd = wireEndForPin(draft, to, reserved);
+        const wire = {
+            id: `__ai-pending-wire-${index}`, from: fromEnd.ref, to: toEnd.ref,
+            route: { mode: 'auto', waypoints: [] },
+            color: nextWireColor(draft, item.color),
+            properties: { generated: false, provenance: { kind: 'ai-connected' } },
+        };
+        draft.wires.push(wire);
+        wires.push(wire);
+        for (const end of [fromEnd, toEnd]) if (end.hole) breadboardHoles.push(end.hole);
+    }
+    return { wires, warnings, breadboardHoles };
 }
 
 function compactPin(pin, usage = []) {
@@ -510,33 +599,22 @@ export function createEleraToolRegistry(store) {
                         throw new TypeError(`connections must contain 1-${MAX_WIRES_PER_CALL} items.`);
                     }
                     const draft = structuredClone(store.project);
-                    const pending = [];
-                    const warnings = [];
-                    for (const [index, item] of input.connections.entries()) {
-                        const from = requireKnownPin(draft, String(item.from_instance_id || ''), String(item.from_pin || ''));
-                        const to = requireKnownPin(draft, String(item.to_instance_id || ''), String(item.to_pin || ''));
-                        if (sameRef(from, to)) throw new TypeError('A wire cannot connect a pin to itself.');
-                        if (hasEquivalentWire(draft, from, to)) continue;
-                        warnings.push(...connectionCompatibility(draft, from, to));
-                        const wire = {
-                            id: `__ai-pending-wire-${index}`, from, to,
-                            route: { mode: 'auto', waypoints: [] },
-                            color: nextWireColor(draft, item.color),
-                            properties: { generated: false, provenance: { kind: 'ai-connected' } },
-                        };
-                        draft.wires.push(wire);
-                        pending.push(wire);
-                    }
+                    const planned = addConnectionsToDraft(draft, input.connections.map(item => ({
+                        fromInstanceId: item.from_instance_id, fromPin: item.from_pin,
+                        toInstanceId: item.to_instance_id, toPin: item.to_pin, color: item.color,
+                    })));
                     const introduced = newErrorsIntroduced(store.project, draft);
                     if (introduced.length) throw new Error(`Connection rejected: ${introduced.map(issue => issue.message).join(' ')}`);
-                    const added = pending.map(wire => {
+                    const added = planned.wires.map(wire => {
                         const id = store.newWireId();
                         wire.id = id;
                         return id;
                     });
                     store.transaction('ai-connect-pins', project => { project.wires = draft.wires; });
                     return { status: 'success', addedWireIds: added,
-                        skippedDuplicates: input.connections.length - added.length, warnings };
+                        skippedDuplicates: input.connections.length - added.length,
+                        ...breadboardHoleReport(planned.breadboardHoles),
+                        warnings: planned.warnings };
                 },
             }),
         tool('auto_wire',
