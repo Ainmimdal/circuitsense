@@ -139,6 +139,33 @@ test('custom image footprints use visible alpha bounds instead of transparent ca
     }
 });
 
+test('a custom component that does not fit in browser storage is not registered', () => {
+    const originalStorage = globalThis.localStorage;
+    globalThis.localStorage = {
+        getItem: () => null,
+        setItem: () => { throw new Error('QuotaExceededError'); },
+    };
+    const id = 'custom-storage-full-test';
+    const originalWarn = console.warn;
+    console.warn = () => {};
+    try {
+        const saved = registerCustomComponent({
+            id,
+            name: 'Too big',
+            imageUrl: 'data:image/png;base64,test',
+            size: { width: 100, height: 50 },
+            customPins: [{ name: 'OUT', x: 10, y: 10 }],
+        });
+        assert.equal(saved, null);
+        assert.equal(componentLibrary[id], undefined);
+    } finally {
+        console.warn = originalWarn;
+        delete componentLibrary[id];
+        if (originalStorage === undefined) delete globalThis.localStorage;
+        else globalThis.localStorage = originalStorage;
+    }
+});
+
 test('Fritzing intermediate records keep artwork pixels separate from physical millimetres', () => {
     const record = {
         format: FRITZING_INTERMEDIATE_FORMAT,

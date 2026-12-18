@@ -7,6 +7,7 @@ import { faIcon } from './utils/fa-icons.js';
 import { confirmDialog, showToast } from './components/app-dialogs.js';
 import { getLesson } from './lessons/catalog.js';
 import './components/component-builder-modal.js';
+import { migrateCustomPinRefs } from './core/custom-part-pins.js';
 import './components/login-modal.js';
 import './components/lessons-modal.js';
 import { buildGoalProject } from './lessons/goal-build.js';
@@ -588,6 +589,20 @@ class CircuitApp extends LitElement {
         this._builderComponentId = null;
     }
 
+    // Wires on a placed custom part follow its renamed pins; wires on removed pins go.
+    _onComponentUpdated(event) {
+        const { componentId, pinChanges } = event?.detail || {};
+        if (componentId && pinChanges) {
+            const preview = migrateCustomPinRefs(physicalCircuitStore.project, componentId, pinChanges.renames, pinChanges.removed);
+            if (preview.changed) {
+                physicalCircuitStore.transaction('update-custom-part-pins', project => {
+                    project.wires = migrateCustomPinRefs(project, componentId, pinChanges.renames, pinChanges.removed).project.wires;
+                });
+            }
+        }
+        this._closeBuilder();
+    }
+
     _toggleLibrary() {
         this._libraryOpen = !this._libraryOpen;
     }
@@ -830,7 +845,7 @@ class CircuitApp extends LitElement {
         .componentId=${this._builderComponentId}
         @close=${this._closeBuilder}
         @component-created=${this._closeBuilder}
-        @component-updated=${this._closeBuilder}
+        @component-updated=${this._onComponentUpdated}
       ></component-builder-modal>
     `;
     }

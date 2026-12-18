@@ -10,6 +10,19 @@ import {
 import { getPartDefinition } from '../core/part-registry.js';
 import { measureImageContent, normalizeContentBounds } from '../core/image-content-bounds.js';
 import { createPartVisualElement } from '../core/visual-adapter.js';
+import {
+    detectSvgPins,
+    guessPinType,
+    layoutPinRow,
+    migrateCustomPinRefs,
+    nextPinName,
+    rescalePins,
+    roundCoord,
+    validateBuilderPins,
+    withExplicitSvgSize,
+} from '../core/custom-part-pins.js';
+import { physicalCircuitStore } from '../physical/circuit-store.js';
+import { confirmDialog } from './app-dialogs.js';
 import { faIcon } from '../utils/fa-icons.js';
 
 const PIN_TYPES = [
@@ -24,13 +37,22 @@ const PIN_TYPES = [
     PIN.DATA,
 ];
 
-const PIN_GRID_SIZE = 10;
+const PIN_TYPE_LABELS = {
+    [PIN.VCC]: 'Power (VCC)',
+    [PIN.GND]: 'Ground (GND)',
+    [PIN.DIGITAL]: 'Digital',
+    [PIN.ANALOG]: 'Analog',
+    [PIN.PWM]: 'PWM',
+    [PIN.I2C_SDA]: 'I2C data (SDA)',
+    [PIN.I2C_SCL]: 'I2C clock (SCL)',
+    [PIN.SIGNAL]: 'Other signal',
+    [PIN.DATA]: 'Data',
+};
 
 class ComponentBuilderModal extends LitElement {
     static properties = {
         open: { type: Boolean, reflect: true },
         componentId: { attribute: false },
-        _step: { state: true },
         _name: { state: true },
         _description: { state: true },
         _currentDraw: { state: true },
@@ -42,6 +64,12 @@ class ComponentBuilderModal extends LitElement {
         _selectedPinIndex: { state: true },
         _error: { state: true },
         _editingComponentId: { state: true },
+        _editingCustom: { state: true },
+        _notice: { state: true },
+        _rowTool: { state: true },
+        _rowCount: { state: true },
+        _dragOver: { state: true },
+        _loading: { state: true },
     };
 
     static styles = css`
@@ -410,6 +438,50 @@ class ComponentBuilderModal extends LitElement {
         .pin-row.selected { border-color: var(--primary-hover); border-radius: 4px; background: color-mix(in srgb, var(--primary) 28%, transparent); }
         .placement-actions .btn { height: 34px; }
 
+        .modal:focus { outline: none; }
+        .upload-zone { cursor: pointer; transition: border-color 120ms, background 120ms; }
+        .upload-zone.drag-over, .preview-shell.drag-over { border-color: var(--primary-hover); border-style: dashed; }
+        .upload-icon { font-size: 32px; margin-bottom: 10px; }
+        .upload-title { color: var(--text); font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+        .upload-sub { font-size: 11px; line-height: 1.5; max-width: 340px; margin: 2px auto 0; }
+        .upload-zone input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+        .preview.placing { cursor: crosshair; }
+        .pin-label {
+            position: absolute; left: 50%; bottom: calc(100% + 4px); transform: translateX(-50%);
+            padding: 1px 4px; border-radius: 3px; background: rgba(0, 0, 0, .72); color: #fff;
+            font: 600 10px/1.4 var(--font-ui, sans-serif); white-space: nowrap; pointer-events: none;
+        }
+        .pin-marker { background: #22c55e; box-shadow: 0 0 0 3px rgba(34, 197, 94, .25); }
+        .pin-marker.power { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, .25); }
+        .pin-marker.ground { background: #111827; box-shadow: 0 0 0 3px rgba(255, 255, 255, .16); }
+        .pin-marker.selected { z-index: 2; box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary-hover) 60%, transparent); }
+        .row-start {
+            position: absolute; width: 14px; height: 14px; transform: translate(-50%, -50%);
+            border: 2px dashed #fff; border-radius: 50%; pointer-events: none;
+        }
+        .row-tool { display: flex; align-items: end; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+        .row-tool .row-count { width: 120px; margin: 0; }
+        .row-instruction { flex: 1; min-width: 160px; margin: 0 0 10px; color: var(--text-muted); font-size: 11px; }
+        .file-btn { position: relative; }
+        .notice {
+            margin: 0 0 12px; padding: 9px 10px; border-left: 3px solid var(--accent, #22c55e);
+            color: var(--text); background: color-mix(in srgb, var(--accent, #22c55e) 12%, transparent);
+            font-size: 11px; line-height: 1.5;
+        }
+        .field-hint { color: var(--text-muted); font-size: 10px; }
+        .count { margin-left: 6px; color: var(--text-muted); font-weight: 400; }
+        .pin-row {
+            grid-template-columns: 1fr 1fr 34px;
+            grid-template-areas: "name type remove" "x y remove" "error error error";
+            padding: 8px; border: 1px solid transparent; border-radius: 4px;
+        }
+        .pin-row.selected { padding: 8px; }
+        .file-btn { display: inline-flex; margin: 0; }
+        .pin-row.invalid input { border-color: #f87171; }
+        .pin-error { grid-area: error; color: #fca5a5; font-size: 11px; }
+        .save-hint { margin-right: auto; color: var(--text-muted); font-size: 12px; }
+        .step.done { color: var(--text); }
+
         @media (max-width: 760px) {
             .layout {
                 grid-template-columns: 1fr;
@@ -426,10 +498,20 @@ class ComponentBuilderModal extends LitElement {
         this.open = false;
         this.componentId = null;
         this._reset();
+        this._onWindowResize = () => { if (this.open) this.requestUpdate(); };
+    }
+
+    connectedCallback() {
+        super.connectedCallback();
+        window.addEventListener('resize', this._onWindowResize);
+    }
+
+    disconnectedCallback() {
+        window.removeEventListener('resize', this._onWindowResize);
+        super.disconnectedCallback();
     }
 
     _reset() {
-        this._step = 1;
         this._name = '';
         this._description = '';
         this._currentDraw = 0;
@@ -437,12 +519,28 @@ class ComponentBuilderModal extends LitElement {
         this._imageWidth = 0;
         this._imageHeight = 0;
         this._contentBounds = null;
+        this._imageKind = '';
+        this._svgDoc = null;
         this._pins = [];
         this._selectedPinIndex = -1;
         this._error = '';
+        this._notice = '';
         this._editingComponentId = null;
+        this._editingCustom = false;
+        this._titleName = '';
         this._sessionComponentId = null;
         this._visualComponent = null;
+        this._rowTool = null;
+        this._rowCount = 4;
+        this._dirty = false;
+        this._dragOver = false;
+        this._frozenBounds = null;
+        this._loading = false;
+    }
+
+    /** Editing a built-in part: only the visual pin positions may move. */
+    get _alignOnly() {
+        return Boolean(this._editingComponentId) && !this._editingCustom;
     }
 
     updated(changedProperties) {
@@ -451,7 +549,15 @@ class ComponentBuilderModal extends LitElement {
             this._beginSession(this.componentId || null);
             return;
         }
-        if (this.open && this._editingComponentId) this._mountProviderArtwork();
+        if (this.open && changedProperties.has('open')) {
+            this.renderRoot.querySelector('.modal')?.focus();
+        }
+        const shell = this.open ? this.renderRoot.querySelector('.preview-shell') : null;
+        if (shell && shell.clientWidth && Math.abs(shell.clientWidth - (this._shellWidth || 0)) > 1) {
+            this._shellWidth = shell.clientWidth;
+            this.requestUpdate();
+        }
+        if (this.open && this._alignOnly) this._mountProviderArtwork();
     }
 
     _beginSession(componentId) {
@@ -460,34 +566,61 @@ class ComponentBuilderModal extends LitElement {
         if (!componentId) return;
         const component = componentLibrary[componentId];
         const part = getPartDefinition(componentId);
-        const adapterPins = part?.visualAdapter?.nativePins || {};
+        const isCustom = component?.type === 'custom';
+        const adapterPins = isCustom ? {} : part?.visualAdapter?.nativePins || {};
         const customPins = Object.fromEntries((component?.customPins || []).map(pin => [pin.name, {
             x: Number(pin.x),
             y: Number(pin.y),
         }]));
         const nativePins = Object.keys(adapterPins).length ? adapterPins : customPins;
-        const sourceSize = part?.visualAdapter?.sourceSize || component?.size;
-        if (!component || !sourceSize?.width || !sourceSize?.height || !Object.keys(nativePins).length) {
+        const sourceSize = (!isCustom && part?.visualAdapter?.sourceSize) || component?.size;
+        if (!component || !sourceSize?.width || !sourceSize?.height || (!isCustom && !Object.keys(nativePins).length)) {
             this._error = 'This component does not expose editable visual pin coordinates.';
             return;
         }
         this._editingComponentId = componentId;
+        this._editingCustom = isCustom;
         this._visualComponent = component;
         this._imageUrl = component.imageUrl || '';
+        this._imageKind = /^data:image\/svg/.test(this._imageUrl) ? 'svg' : 'raster';
         this._name = component.name || componentId;
-        this._description = component.description || '';
+        this._titleName = this._name;
+        // The placeholder text saved for parts without a description is not worth editing.
+        this._description = component.description === DEFAULT_DESCRIPTION ? '' : component.description || '';
         this._currentDraw = Number(component.currentDraw_mA) || 0;
         this._imageWidth = Number(sourceSize.width);
         this._imageHeight = Number(sourceSize.height);
         this._contentBounds = normalizeContentBounds(component.contentBounds, sourceSize);
         this._pins = Object.entries(nativePins).map(([name, point]) => ({
             name,
+            originalName: name,
             type: component.pinMeta?.[name] || PIN.SIGNAL,
+            typeSet: true,
             x: Number(point.x),
             y: Number(point.y),
         }));
         this._selectedPinIndex = this._pins.length ? 0 : -1;
-        this._step = 2;
+    }
+
+    async _requestClose() {
+        if (this._rowTool) {
+            this._rowTool = null;
+            return;
+        }
+        if (this._dirty) {
+            const discard = await confirmDialog({
+                title: 'Discard your changes?',
+                message: 'The pins and details you set here have not been saved.',
+                confirmLabel: 'Discard',
+                cancelLabel: 'Keep editing',
+                danger: true,
+            });
+            if (!discard) {
+                this.renderRoot.querySelector('.modal')?.focus();
+                return;
+            }
+        }
+        this._close();
     }
 
     _close() {
@@ -499,56 +632,161 @@ class ComponentBuilderModal extends LitElement {
         this._reset();
     }
 
-    async _onFileChange(e) {
+    _onFileChange(e) {
         const file = e.target.files?.[0];
-        if (!file) return;
-        if (!file.type.startsWith('image/')) {
-            this._error = 'Please upload a PNG, JPG, or SVG image.';
+        e.target.value = '';
+        if (file) this._loadFile(file);
+    }
+
+    _onDragOver(e) {
+        if (this._alignOnly || !e.dataTransfer?.types?.includes('Files')) return;
+        e.preventDefault();
+        this._dragOver = true;
+    }
+
+    _onDrop(e) {
+        if (this._alignOnly) return;
+        e.preventDefault();
+        this._dragOver = false;
+        const file = e.dataTransfer?.files?.[0];
+        if (file) this._loadFile(file);
+    }
+
+    async _loadFile(file) {
+        const isSvg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+        const isRaster = /^image\/(png|jpeg|gif|webp)$/.test(file.type) || /\.(png|jpe?g|gif|webp)$/i.test(file.name);
+        if (!isSvg && !isRaster) {
+            this._error = 'Please choose a PNG, JPG, WebP or SVG image.';
             return;
         }
-
+        this._loading = true;
+        this._error = '';
         try {
-            const imageUrl = await this._readFileAsDataUrl(file);
+            let imageUrl;
+            let svgDoc = null;
+            if (isSvg) {
+                svgDoc = new DOMParser().parseFromString(await file.text(), 'image/svg+xml');
+                if (svgDoc.getElementsByTagName('parsererror').length || !withExplicitSvgSize(svgDoc)) {
+                    throw new Error('unreadable svg');
+                }
+                imageUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(svgDoc))}`;
+            } else {
+                imageUrl = await shrinkRasterImage(await readFileAsDataUrl(file));
+            }
+            if (imageUrl.length > MAX_IMAGE_CHARS) {
+                this._error = 'This image is too large to keep in the browser. Try a smaller or simpler file.';
+                return;
+            }
             const metrics = await measureImageContent(imageUrl);
+            const previousSize = { width: this._imageWidth, height: this._imageHeight };
+            const replacing = Boolean(this._imageUrl);
             this._imageUrl = imageUrl;
+            this._imageKind = isSvg ? 'svg' : 'raster';
+            this._svgDoc = svgDoc;
             this._imageWidth = metrics.size.width;
             this._imageHeight = metrics.size.height;
             this._contentBounds = metrics.contentBounds;
-            this._name = this._name || file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ');
+            this._name = this._name || file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+            this._dirty = true;
+            this._rowTool = null;
+            if (replacing && this._pins.length) {
+                this._pins = rescalePins(this._pins, previousSize, metrics.size);
+                this._notice = 'New image loaded and your pins were kept. Check they still sit on the right spots.';
+                return;
+            }
             this._pins = [];
             this._selectedPinIndex = -1;
-            this._step = 2;
-            this._error = '';
-        } catch (err) {
-            this._error = 'Could not read that image.';
+            if (svgDoc) this._detectPins();
+            else this._notice = 'Click on the image where each pin is. For a header, use Add pin row.';
+        } catch {
+            this._error = 'Could not read that image. Try saving it again as PNG or SVG.';
+        } finally {
+            this._loading = false;
         }
     }
 
-    _readFileAsDataUrl(file) {
-        return new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(reader.result);
-            reader.onerror = reject;
-            reader.readAsDataURL(file);
+    /** Find pins in the uploaded SVG and put markers on them. */
+    async _detectPins() {
+        let doc = this._svgDoc;
+        if (!doc && this._imageKind === 'svg') {
+            try {
+                const text = decodeURIComponent(this._imageUrl.slice(this._imageUrl.indexOf(',') + 1));
+                doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+            } catch {
+                doc = null;
+            }
+        }
+        const result = doc ? detectSvgPins(doc) : { pins: [] };
+        if (!result.pins.length) {
+            this._notice = 'No pins were found in this SVG. Click on the image where each pin is, or use Add pin row.';
+            return;
+        }
+        if (this._pins.length) {
+            const replace = await confirmDialog({
+                title: 'Replace your pins?',
+                message: `Found ${result.pins.length} pins in the SVG. They will replace the ${this._pins.length} pins you placed.`,
+                confirmLabel: 'Replace pins',
+            });
+            this.renderRoot.querySelector('.modal')?.focus();
+            if (!replace) return;
+        }
+        // Keep the old names of a saved part so its wires can follow.
+        const originals = this._pins.map(pin => pin.originalName).filter(Boolean);
+        this._pins = result.pins.map(pin => ({
+            ...pin,
+            originalName: originals.includes(pin.name) ? pin.name : undefined,
+            typeSet: false,
+        }));
+        this._selectedPinIndex = 0;
+        this._dirty = true;
+        const named = result.method === 'labelled' || result.pins.some(pin => !/^PIN\d+$/.test(pin.name));
+        this._notice = `Found ${result.pins.length} ${result.pins.length === 1 ? 'pin' : 'pins'} automatically. ` +
+            (named ? 'Check each marker sits on its pin and the names match the board.'
+                : 'Check each marker sits on its pin, then rename them to match the labels on the board.');
+    }
+
+    _addPinAt(point) {
+        const name = nextPinName(this._pins);
+        this._pins = [...this._pins, { name, type: PIN.SIGNAL, typeSet: false, x: point.x, y: point.y }];
+        this._selectedPinIndex = this._pins.length - 1;
+        this._dirty = true;
+        this._notice = '';
+        this._focusPinName(this._selectedPinIndex);
+    }
+
+    _focusPinName(index) {
+        this.updateComplete.then(() => {
+            const input = this.renderRoot.querySelectorAll('.pin-name-field input')[index];
+            input?.scrollIntoView({ block: 'nearest' });
+            input?.focus();
+            input?.select();
         });
     }
 
-    _addPin() {
-        if (!this._imageUrl) return;
-        const nextIndex = this._pins.length + 1;
-        const offset = (nextIndex - 1) * PIN_GRID_SIZE;
-        const content = normalizeContentBounds(this._contentBounds, {
-            width: this._imageWidth,
-            height: this._imageHeight,
-        });
-        const x = this._clampCoord(this._snapCoord(content.x + content.width / 2 + offset), this._imageWidth);
-        const y = this._clampCoord(this._snapCoord(content.y + content.height / 2 + offset), this._imageHeight);
-        this._pins = [
-            ...this._pins,
-            { name: `PIN${nextIndex}`, type: PIN.SIGNAL, x, y },
-        ];
-        this._selectedPinIndex = this._pins.length - 1;
-        this._step = 3;
+    _startRowTool() {
+        this._rowTool = { start: null };
+        this._notice = '';
+    }
+
+    _onPreviewClick(e) {
+        if (this._alignOnly || !this._imageUrl) return;
+        const point = this._pointFromEvent(e);
+        if (this._rowTool) {
+            if (!this._rowTool.start) {
+                this._rowTool = { start: point };
+                return;
+            }
+            const row = layoutPinRow(this._rowTool.start, point, this._rowCount, this._pins)
+                .map(pin => ({ ...pin, typeSet: false }));
+            this._pins = [...this._pins, ...row];
+            this._selectedPinIndex = this._pins.length - row.length;
+            this._rowTool = null;
+            this._dirty = true;
+            this._notice = `Added ${row.length} pins. Rename them to match the labels on the board.`;
+            this._focusPinName(this._selectedPinIndex);
+            return;
+        }
+        this._addPinAt(point);
     }
 
     _updatePin(index, patch) {
@@ -557,17 +795,41 @@ class ComponentBuilderModal extends LitElement {
             const next = { ...pin, ...patch };
             if ('x' in patch) next.x = this._clampCoord(patch.x, this._imageWidth);
             if ('y' in patch) next.y = this._clampCoord(patch.y, this._imageHeight);
+            if ('type' in patch) next.typeSet = true;
+            if ('name' in patch && !pin.typeSet) next.type = guessPinType(patch.name);
             return next;
         });
+        this._dirty = true;
     }
 
     _removePin(index) {
         this._pins = this._pins.filter((_, i) => i !== index);
-        if (this._selectedPinIndex === index) {
-            this._selectedPinIndex = -1;
-        } else if (this._selectedPinIndex > index) {
-            this._selectedPinIndex--;
+        if (!this._pins.length) this._selectedPinIndex = -1;
+        else if (this._selectedPinIndex >= index) this._selectedPinIndex = Math.max(0, this._selectedPinIndex - 1);
+        this._dirty = true;
+    }
+
+    _onKeyDown(e) {
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            this._requestClose();
+            return;
         }
+        const typing = e.composedPath().some(node => ['INPUT', 'TEXTAREA', 'SELECT'].includes(node?.tagName));
+        const pin = this._pins[this._selectedPinIndex];
+        if (typing || !pin) return;
+        if ((e.key === 'Delete' || e.key === 'Backspace') && !this._alignOnly) {
+            e.preventDefault();
+            this._removePin(this._selectedPinIndex);
+            return;
+        }
+        const step = e.shiftKey ? 10 : this._alignOnly ? .1 : 1;
+        const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+        if (!moves[e.key]) return;
+        e.preventDefault();
+        const [dx, dy] = moves[e.key];
+        this._updatePin(this._selectedPinIndex, { x: pin.x + dx, y: pin.y + dy });
     }
 
     _stopShortcutPropagation(e) {
@@ -576,7 +838,6 @@ class ComponentBuilderModal extends LitElement {
 
     _selectPin(index) {
         this._selectedPinIndex = index;
-        this._step = 3;
     }
 
     _clampCoord(value, max) {
@@ -585,23 +846,17 @@ class ComponentBuilderModal extends LitElement {
         return Math.max(0, Math.min(max, Math.round(num * 100) / 100));
     }
 
-    _snapCoord(value) {
-        return Math.round(value / PIN_GRID_SIZE) * PIN_GRID_SIZE;
-    }
-
-    _pointFromEvent(e, snapToGrid = false) {
-        const preview = e.currentTarget.closest?.('.preview') || e.currentTarget;
+    _pointFromEvent(e) {
+        const preview = this.renderRoot.querySelector('.preview');
         const rect = preview.getBoundingClientRect();
         const bounds = this._previewBounds();
-        let x = bounds.x + (e.clientX - rect.left) / rect.width * bounds.width;
-        let y = bounds.y + (e.clientY - rect.top) / rect.height * bounds.height;
-        if (snapToGrid) {
-            x = this._snapCoord(x);
-            y = this._snapCoord(y);
-        }
+        const x = bounds.x + (e.clientX - rect.left) / rect.width * bounds.width;
+        const y = bounds.y + (e.clientY - rect.top) / rect.height * bounds.height;
+        // Built-in parts are aligned to a hundredth; uploaded art to a tenth of a pixel.
+        const round = this._alignOnly ? (v => v) : roundCoord;
         return {
-            x: this._clampCoord(x, this._imageWidth),
-            y: this._clampCoord(y, this._imageHeight),
+            x: this._clampCoord(round(x), this._imageWidth),
+            y: this._clampCoord(round(y), this._imageHeight),
         };
     }
 
@@ -609,13 +864,15 @@ class ComponentBuilderModal extends LitElement {
         e.preventDefault();
         e.stopPropagation();
         this._selectPin(index);
+        this.renderRoot.querySelector('.modal')?.focus();
 
         const marker = e.currentTarget;
         marker.setPointerCapture(e.pointerId);
+        // The preview frame grows to fit pins; hold it still while dragging.
+        this._frozenBounds = this._previewBounds();
 
         const onMove = (moveEvent) => {
-            const point = this._pointFromEvent(moveEvent, !this._editingComponentId);
-            this._updatePin(index, point);
+            this._updatePin(index, this._pointFromEvent(moveEvent));
         };
 
         const onUp = (upEvent) => {
@@ -623,6 +880,8 @@ class ComponentBuilderModal extends LitElement {
             marker.removeEventListener('pointermove', onMove);
             marker.removeEventListener('pointerup', onUp);
             marker.removeEventListener('pointercancel', onUp);
+            this._frozenBounds = null;
+            this.requestUpdate();
         };
 
         marker.addEventListener('pointermove', onMove);
@@ -631,13 +890,12 @@ class ComponentBuilderModal extends LitElement {
     }
 
     _pinClass(pin) {
-        const normalizedType = String(pin?.type || '').toUpperCase();
-        const normalizedName = String(pin?.name || '').toUpperCase();
-        const powerNames = new Set([PIN.VCC, 'VDD', 'VIN', 'V+', 'PWR', 'POWER', '5V', '3.3V']);
-        const groundNames = new Set([PIN.GND, 'VSS', 'GND2', 'DGND', 'AGND']);
-
-        if (powerNames.has(normalizedType) || powerNames.has(normalizedName)) return 'power';
-        if (groundNames.has(normalizedType) || groundNames.has(normalizedName)) return 'ground';
+        const type = String(pin?.type || '').toUpperCase();
+        if (type === PIN.VCC) return 'power';
+        if (type === PIN.GND) return 'ground';
+        const name = guessPinType(pin?.name);
+        if (type === PIN.SIGNAL && name === PIN.VCC) return 'power';
+        if (type === PIN.SIGNAL && name === PIN.GND) return 'ground';
         return 'signal';
     }
 
@@ -645,22 +903,15 @@ class ComponentBuilderModal extends LitElement {
         const bounds = this._previewBounds();
         const left = (pin.x - bounds.x) / bounds.width * 100;
         const top = (pin.y - bounds.y) / bounds.height * 100;
-        const pinClass = this._pinClass(pin);
-
-        if (pinClass === 'power') {
-            return `left:${left}%; top:${top}%; background:#ef4444; box-shadow:0 0 0 3px rgba(239, 68, 68, 0.25);`;
-        }
-        if (pinClass === 'ground') {
-            return `left:${left}%; top:${top}%; background:#111827; box-shadow:0 0 0 3px rgba(255, 255, 255, 0.16);`;
-        }
-        return `left:${left}%; top:${top}%; background:#22c55e; box-shadow:0 0 0 3px rgba(34, 197, 94, 0.25);`;
+        return `left:${left}%; top:${top}%;`;
     }
 
     _previewScale() {
         if (!(this._imageWidth > 0) || !(this._imageHeight > 0)) return 1;
         const bounds = this._previewBounds();
-        const fit = Math.min(520 / bounds.width, 420 / bounds.height);
-        if (!this._editingComponentId) return Math.min(1, fit);
+        const room = Math.max(160, (this._shellWidth || 520) - 44);
+        const fit = Math.min(room / bounds.width, 400 / bounds.height);
+        if (!this._alignOnly) return Math.min(4, fit);
         return Math.max(.2, Math.min(8, fit, Math.max(1, 300 / bounds.width)));
     }
 
@@ -671,6 +922,7 @@ class ComponentBuilderModal extends LitElement {
     }
 
     _previewBounds() {
+        if (this._frozenBounds) return this._frozenBounds;
         const content = normalizeContentBounds(this._contentBounds, {
             width: this._imageWidth,
             height: this._imageHeight,
@@ -719,49 +971,38 @@ class ComponentBuilderModal extends LitElement {
         return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'custom-component';
     }
 
-    _canSave() {
-        const hasArtwork = this._editingComponentId || this._imageUrl;
-        return hasArtwork && this._name.trim() && this._pins.length > 0 &&
-            this._pins.every(pin => pin.name.trim());
+    /** What still stops the part from being saved, in one short sentence. */
+    _saveBlocker() {
+        if (!this._editingComponentId && !this._imageUrl) return 'Upload an image of the part first.';
+        if (!this._name.trim()) return 'Give the component a name.';
+        if (this._alignOnly) return '';
+        return validateBuilderPins(this._pins).message;
     }
 
-    _save() {
-        if (!this._canSave()) {
-            this._error = 'Add an image, name the component, and define at least one named pin.';
+    _canSave() {
+        return !this._saveBlocker();
+    }
+
+    _pinChanges() {
+        const renames = {};
+        const kept = new Set();
+        for (const pin of this._pins) {
+            if (!pin.originalName) continue;
+            kept.add(pin.originalName);
+            if (pin.name.trim() !== pin.originalName) renames[pin.originalName] = pin.name.trim();
+        }
+        const removed = (this._visualComponent?.customPins || []).map(pin => pin.name).filter(name => !kept.has(name));
+        return { renames, removed };
+    }
+
+    async _save() {
+        const blocker = this._saveBlocker();
+        if (blocker) {
+            this._error = blocker;
             return;
         }
 
-        if (this._editingComponentId) {
-            const current = componentLibrary[this._editingComponentId];
-            if (current?.type === 'custom') {
-                const existingPins = new Map((current.customPins || []).map(pin => [pin.name, pin]));
-                const customPins = this._pins.map(pin => ({
-                    ...(existingPins.get(pin.name) || {}),
-                    name: pin.name,
-                    type: pin.type,
-                    x: Number(pin.x),
-                    y: Number(pin.y),
-                }));
-                const saved = registerCustomComponent({
-                    ...current,
-                    id: this._editingComponentId,
-                    imageUrl: this._imageUrl || current.imageUrl,
-                    size: { width: this._imageWidth, height: this._imageHeight },
-                    contentBounds: this._contentBounds,
-                    customPins,
-                });
-                if (!saved) {
-                    this._error = 'Could not save the custom component pin alignment.';
-                    return;
-                }
-                this.dispatchEvent(new CustomEvent('component-updated', {
-                    detail: { componentId: this._editingComponentId, component: saved },
-                    bubbles: true,
-                    composed: true,
-                }));
-                this._close();
-                return;
-            }
+        if (this._alignOnly) {
             const nativePins = Object.fromEntries(this._pins.map(pin => [pin.name, {
                 x: Number(pin.x),
                 y: Number(pin.y),
@@ -780,33 +1021,61 @@ class ComponentBuilderModal extends LitElement {
             return;
         }
 
-        const id = `custom-${this._slugify(this._name)}-${Date.now()}`;
-        const pinMeta = {};
-        const customPins = this._pins.map(pin => {
-            const name = pin.name.trim();
-            pinMeta[name] = pin.type;
-            return {
-                name,
-                type: pin.type,
-                x: pin.x,
-                y: pin.y,
-            };
-        });
-
-        const saved = registerCustomComponent({
-            id,
+        const customPins = this._pins.map(pin => ({
+            name: pin.name.trim(),
+            type: pin.type || PIN.SIGNAL,
+            x: Number(pin.x),
+            y: Number(pin.y),
+        }));
+        const details = {
             name: this._name.trim(),
-            description: this._description.trim() || 'Custom uploaded component',
+            description: this._description.trim() || DEFAULT_DESCRIPTION,
             imageUrl: this._imageUrl,
             size: { width: this._imageWidth, height: this._imageHeight },
             contentBounds: this._contentBounds,
             customPins,
-            pinMeta,
-            currentDraw_mA: Number(this._currentDraw) || 0,
+            pinMeta: Object.fromEntries(customPins.map(pin => [pin.name, pin.type])),
+            currentDraw_mA: Math.max(0, Number(this._currentDraw) || 0),
+        };
+
+        if (this._editingCustom) {
+            const pinChanges = this._pinChanges();
+            const { removedWires } = migrateCustomPinRefs(
+                physicalCircuitStore.project, this._editingComponentId, pinChanges.renames, pinChanges.removed,
+            );
+            if (removedWires > 0) {
+                const proceed = await confirmDialog({
+                    title: 'Remove connected wires?',
+                    message: `${removedWires} ${removedWires === 1 ? 'wire is' : 'wires are'} connected to pins you removed. ` +
+                        'Saving will delete them from your circuit.',
+                    confirmLabel: 'Save and remove wires',
+                    danger: true,
+                });
+                this.renderRoot.querySelector('.modal')?.focus();
+                if (!proceed) return;
+            }
+            const current = componentLibrary[this._editingComponentId];
+            const saved = registerCustomComponent({ ...current, ...details, id: this._editingComponentId });
+            if (!saved) {
+                this._error = 'Not enough browser storage to save this part. Try a smaller image.';
+                return;
+            }
+            this.dispatchEvent(new CustomEvent('component-updated', {
+                detail: { componentId: this._editingComponentId, component: saved, pinChanges },
+                bubbles: true,
+                composed: true,
+            }));
+            this._close();
+            return;
+        }
+
+        const saved = registerCustomComponent({
+            id: `custom-${this._slugify(this._name)}-${Date.now()}`,
+            ...details,
         });
 
         if (!saved) {
-            this._error = 'Could not save this component.';
+            this._error = 'Not enough browser storage to save this part. Try a smaller image, or delete parts you no longer use.';
             return;
         }
 
@@ -826,7 +1095,7 @@ class ComponentBuilderModal extends LitElement {
     }
 
     _renderPreview() {
-        if (this._editingComponentId) {
+        if (this._alignOnly) {
             return html`
                 <div class="preview-shell">
                     <div class="preview" style=${this._previewStyle()}>
@@ -838,21 +1107,32 @@ class ComponentBuilderModal extends LitElement {
         }
         if (!this._imageUrl) {
             return html`
-                <div class="upload-zone">
+                <label class="upload-zone ${this._dragOver ? 'drag-over' : ''}"
+                    @dragover=${this._onDragOver}
+                    @dragleave=${() => { this._dragOver = false; }}
+                    @drop=${this._onDrop}>
                     <div>
-                        <div style="font-size:32px; margin-bottom:8px;">${faIcon('upload')}</div>
-                        <div>Upload a PNG, JPG, or SVG image.</div>
-                        <input type="file" accept="image/png,image/jpeg,image/svg+xml" @change=${this._onFileChange} />
+                        <div class="upload-icon">${faIcon('upload')}</div>
+                        <div class="upload-title">${this._loading ? 'Reading image…' : 'Drop an image of your part here'}</div>
+                        <div class="upload-sub">or click to choose a PNG, JPG or SVG file</div>
+                        <div class="upload-sub">A top view of the board with its pins visible works best. SVG files let Elera find the pins for you.</div>
+                        <input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg" @change=${this._onFileChange} />
                     </div>
-                </div>
+                </label>
             `;
         }
 
+        const start = this._rowTool?.start;
+        const bounds = this._previewBounds();
         return html`
-            <div class="preview-shell">
-                <div class="preview" style=${this._previewStyle()}>
+            <div class="preview-shell ${this._dragOver ? 'drag-over' : ''}"
+                @dragover=${this._onDragOver}
+                @dragleave=${() => { this._dragOver = false; }}
+                @drop=${this._onDrop}>
+                <div class="preview placing" style=${this._previewStyle()} @click=${this._onPreviewClick}>
                     <img src=${this._imageUrl} alt="Custom component preview" style=${this._customImageStyle()} />
                     ${this._renderPinMarkers()}
+                    ${start ? html`<span class="row-start" style="left:${(start.x - bounds.x) / bounds.width * 100}%; top:${(start.y - bounds.y) / bounds.height * 100}%;"></span>` : ''}
                 </div>
             </div>
         `;
@@ -865,95 +1145,145 @@ class ComponentBuilderModal extends LitElement {
                 style=${this._pinMarkerStyle(pin)}
                 title=${pin.name}
                 @pointerdown=${e => this._startPinDrag(e, index)}
-            ></span>
+                @click=${e => e.stopPropagation()}
+            ><span class="pin-label">${pin.name || '?'}</span></span>
         `);
+    }
+
+    _renderPlacementTools() {
+        if (!this._imageUrl && !this._editingComponentId) return '';
+        if (this._alignOnly) {
+            return html`<p class="pin-hint">Drag a marker onto its pin, or select it and use the arrow keys. Exact X/Y values can be typed in the pin list.</p>`;
+        }
+        if (this._rowTool) {
+            return html`
+                <div class="row-tool">
+                    <label class="row-count">
+                        Pins in the row
+                        <input type="number" min="2" max="64" .value=${String(this._rowCount)}
+                            @change=${e => { this._rowCount = Math.max(2, Math.min(64, Math.round(Number(e.target.value) || 2))); }} />
+                    </label>
+                    <span class="row-instruction">Count every pin in the header, even ones you will not use.</span>
+                    <button class="btn" @click=${() => { this._rowTool = null; }}>Cancel</button>
+                </div>
+            `;
+        }
+        return html`
+            <div class="placement-actions">
+                <button class="btn" @click=${this._startRowTool} title="Place a whole header of evenly spaced pins with two clicks">
+                    ${faIcon('plus')} Add pin row
+                </button>
+                ${this._imageKind === 'svg' ? html`
+                    <button class="btn" @click=${this._detectPins} title="Look for pins in the SVG drawing">${faIcon('wand')} Find pins</button>
+                ` : ''}
+                <label class="btn file-btn" title="Use a different picture and keep the pins">
+                    ${faIcon('upload')} Replace image
+                    <input type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg" @change=${this._onFileChange} />
+                </label>
+            </div>
+            <p class="pin-hint">Click on the image to add a pin. Drag a marker to move it, or select it and use the arrow keys (Shift for bigger steps, Delete to remove).</p>
+        `;
+    }
+
+    _renderSteps() {
+        const hasArt = Boolean(this._imageUrl || this._editingComponentId);
+        const step = !hasArt ? 1 : this._pins.length === 0 || this._rowTool ? 2 : 3;
+        const labels = [this._editingComponentId ? 'Artwork' : 'Upload image', 'Place pins', 'Name and check'];
+        return html`
+            <div class="steps">
+                ${labels.map((label, index) => html`
+                    <div class="step ${step === index + 1 ? 'active' : ''} ${step > index + 1 ? 'done' : ''}">
+                        ${step > index + 1 ? faIcon('check') : `${index + 1}.`} ${label}
+                    </div>
+                `)}
+            </div>
+        `;
     }
 
     render() {
         if (!this.open) return html``;
+        const locked = this._alignOnly;
+        const validation = validateBuilderPins(this._pins);
+        const blocker = this._saveBlocker();
 
         return html`
             <div
                 class="modal"
-                @keydown=${this._stopShortcutPropagation}
+                tabindex="-1"
+                role="dialog"
+                aria-modal="true"
+                aria-label=${this._editingComponentId ? `Edit ${this._titleName}` : 'Create a custom component'}
+                @keydown=${this._onKeyDown}
                 @keyup=${this._stopShortcutPropagation}
                 @keypress=${this._stopShortcutPropagation}
             >
                 <div class="header">
-                    <div class="title">${this._editingComponentId ? `Edit ${this._name}` : 'Custom Component Builder'}</div>
-                    <button class="close-btn" @click=${this._close} title="Close">${faIcon('xmark')}</button>
+                    <div class="title">${this._editingComponentId ? `Edit ${this._titleName}` : 'Create a custom component'}</div>
+                    <button class="close-btn" @click=${this._requestClose} title="Close">${faIcon('xmark')}</button>
                 </div>
 
-                <div class="steps">
-                    <div class="step ${this._step === 1 ? 'active' : ''}">1. ${this._editingComponentId ? 'Existing artwork' : 'Upload image'}</div>
-                    <div class="step ${this._step === 2 ? 'active' : ''}">2. Place pins</div>
-                    <div class="step ${this._step === 3 ? 'active' : ''}">3. Rules and metadata</div>
-                </div>
+                ${this._renderSteps()}
 
                 <div class="body">
                     <div class="layout">
                         <div class="panel">
                             <h3 class="panel-title">Image and pin placement</h3>
-                            ${this._editingComponentId ? html`
+                            ${locked ? html`
                                 <p class="editing-note">
                                     Drag the markers onto the real artwork. This changes visual alignment only;
                                     electrical pin names, roles, breadboard spacing, and validation rules stay unchanged.
                                 </p>
                             ` : ''}
+                            ${this._rowTool ? html`
+                                <p class="notice">${this._rowTool.start
+                                    ? 'Now click the centre of the last pin in the row.'
+                                    : 'Click the centre of the first pin in the row.'}</p>
+                            ` : this._notice ? html`<p class="notice">${this._notice}</p>` : ''}
                             ${this._renderPreview()}
-                            ${this._imageUrl || this._editingComponentId ? html`
-                                <p class="meta">
-                                    Artwork coordinates: ${Math.round(this._imageWidth * 100) / 100} × ${Math.round(this._imageHeight * 100) / 100}.
-                                </p>
-                                ${this._editingComponentId ? html`
-                                    <p class="pin-hint">Drag freely, or enter exact decimal X/Y coordinates in the pin table.</p>
-                                ` : html`
-                                    <div class="placement-actions">
-                                        <button class="btn" @click=${this._addPin}>${faIcon('plus')} Add pin</button>
-                                    </div>
-                                    <p class="pin-hint">Drag a pin to move it on a ${PIN_GRID_SIZE}px grid, or set exact X/Y coordinates in the pin table.</p>
-                                `}
-                            ` : ''}
+                            ${this._renderPlacementTools()}
                         </div>
 
                         <div class="panel">
-                            <h3 class="panel-title">Component rules</h3>
+                            <h3 class="panel-title">Component details</h3>
                             <label>
                                 Name
-                                <input .value=${this._name} ?disabled=${Boolean(this._editingComponentId)}
-                                    @input=${e => { this._name = e.target.value; }} placeholder="e.g. Soil moisture sensor" />
+                                <input .value=${this._name} ?disabled=${locked}
+                                    @input=${e => { this._name = e.target.value; this._dirty = true; }} placeholder="e.g. Soil moisture sensor" />
                             </label>
                             <label>
                                 Description
-                                <textarea .value=${this._description} ?disabled=${Boolean(this._editingComponentId)}
-                                    @input=${e => { this._description = e.target.value; }} placeholder="Short description shown in the sidebar"></textarea>
+                                <textarea .value=${this._description} ?disabled=${locked}
+                                    @input=${e => { this._description = e.target.value; this._dirty = true; }} placeholder="Short description shown in the parts library"></textarea>
                             </label>
                             <label>
                                 Current draw (mA)
-                                <input type="number" min="0" .value=${String(this._currentDraw)} ?disabled=${Boolean(this._editingComponentId)}
-                                    @input=${e => { this._currentDraw = e.target.value; }} />
+                                <input type="number" min="0" .value=${String(this._currentDraw)} ?disabled=${locked}
+                                    @input=${e => { this._currentDraw = e.target.value; this._dirty = true; }} />
+                                ${locked ? '' : html`<span class="field-hint">How much current the part uses. Leave 0 if you are not sure.</span>`}
                             </label>
 
-                            <h3 class="panel-title">Pins</h3>
+                            <h3 class="panel-title">Pins ${this._pins.length ? html`<span class="count">${this._pins.length}</span>` : ''}</h3>
                             ${this._pins.length === 0 ? html`
-                                <p class="meta">Use Add pin to create a pin, then drag it or enter exact coordinates.</p>
+                                <p class="meta">${this._imageUrl ? 'Click on the image where each pin is. Name each pin the way it is printed on the board, like VCC, GND or OUT.' : 'Upload an image first.'}</p>
                             ` : html`
                                 <div class="pin-list">
                                     ${this._pins.map((pin, index) => html`
-                                        <div class="pin-row ${this._selectedPinIndex === index ? 'selected' : ''}" @click=${() => this._selectPin(index)}>
+                                        <div class="pin-row ${this._selectedPinIndex === index ? 'selected' : ''} ${validation.pinErrors[index] ? 'invalid' : ''}" @click=${() => this._selectPin(index)}>
                                             <label class="pin-name-field">
                                                 Pin name
                                                 <input
                                                     .value=${pin.name}
-                                                    ?disabled=${Boolean(this._editingComponentId)}
+                                                    ?disabled=${locked}
+                                                    placeholder="e.g. VCC"
+                                                    @focus=${() => this._selectPin(index)}
                                                     @input=${e => this._updatePin(index, { name: e.target.value })}
                                                 />
                                             </label>
                                             <label class="pin-type-field">
                                                 Type
-                                                <select .value=${pin.type || PIN.SIGNAL} ?disabled=${Boolean(this._editingComponentId)}
+                                                <select .value=${pin.type || PIN.SIGNAL} ?disabled=${locked}
                                                     @change=${e => this._updatePin(index, { type: e.target.value })}>
-                                                    ${PIN_TYPES.map(type => html`<option value=${type}>${type}</option>`)}
+                                                    ${PIN_TYPES.map(type => html`<option value=${type} ?selected=${type === (pin.type || PIN.SIGNAL)}>${PIN_TYPE_LABELS[type] || type}</option>`)}
                                                 </select>
                                             </label>
                                             <label class="pin-x-field">
@@ -962,9 +1292,9 @@ class ComponentBuilderModal extends LitElement {
                                                     type="number"
                                                     min="0"
                                                     max=${this._imageWidth}
-                                                    step=${this._editingComponentId ? '0.01' : '1'}
+                                                    step=${locked ? '0.01' : '0.1'}
                                                     .value=${String(pin.x)}
-                                                    @input=${e => this._updatePin(index, { x: e.target.value })}
+                                                    @change=${e => this._updatePin(index, { x: e.target.value })}
                                                 />
                                             </label>
                                             <label class="pin-y-field">
@@ -973,14 +1303,15 @@ class ComponentBuilderModal extends LitElement {
                                                     type="number"
                                                     min="0"
                                                     max=${this._imageHeight}
-                                                    step=${this._editingComponentId ? '0.01' : '1'}
+                                                    step=${locked ? '0.01' : '0.1'}
                                                     .value=${String(pin.y)}
-                                                    @input=${e => this._updatePin(index, { y: e.target.value })}
+                                                    @change=${e => this._updatePin(index, { y: e.target.value })}
                                                 />
                                             </label>
-                                            ${this._editingComponentId ? '' : html`
-                                                <button @click=${() => this._removePin(index)} title="Remove pin">${faIcon('trash')}</button>
+                                            ${locked ? '' : html`
+                                                <button @click=${e => { e.stopPropagation(); this._removePin(index); }} title="Remove pin" aria-label="Remove pin ${pin.name}">${faIcon('trash')}</button>
                                             `}
+                                            ${validation.pinErrors[index] && !locked ? html`<span class="pin-error">${validation.pinErrors[index]}</span>` : ''}
                                         </div>
                                     `)}
                                 </div>
@@ -990,18 +1321,49 @@ class ComponentBuilderModal extends LitElement {
                 </div>
 
                 <div class="footer">
-                    ${this._error ? html`<span class="error">${this._error}</span>` : ''}
-                    ${this._editingComponentId && getComponentVisualOverride(this._editingComponentId) ? html`
+                    ${this._error ? html`<span class="error">${this._error}</span>`
+                        : blocker && (this._imageUrl || this._editingComponentId) ? html`<span class="save-hint">${blocker}</span>` : ''}
+                    ${locked && getComponentVisualOverride(this._editingComponentId) ? html`
                         <button class="btn" @click=${this._resetVisualOverride}>${faIcon('rotateLeft')} Reset alignment</button>
                     ` : ''}
-                    <button class="btn" @click=${this._close}>Cancel</button>
+                    <button class="btn" @click=${this._requestClose}>Cancel</button>
                     <button class="btn primary" @click=${this._save} ?disabled=${!this._canSave()}>
-                        ${faIcon('save')} ${this._editingComponentId ? 'Save alignment' : 'Save component'}
+                        ${faIcon('save')} ${locked ? 'Save alignment' : this._editingComponentId ? 'Save changes' : 'Save component'}
                     </button>
                 </div>
             </div>
         `;
     }
+}
+
+const DEFAULT_DESCRIPTION = 'Custom uploaded component';
+const MAX_IMAGE_CHARS = 1_500_000;
+const MAX_RASTER_SIDE = 1200;
+
+function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+    });
+}
+
+/** Large photos are scaled down so they fit in browser storage. */
+async function shrinkRasterImage(dataUrl) {
+    const image = new Image();
+    image.src = dataUrl;
+    await image.decode();
+    const longest = Math.max(image.naturalWidth, image.naturalHeight);
+    const scale = Math.min(1, MAX_RASTER_SIDE / longest);
+    if (scale === 1 && dataUrl.length <= MAX_IMAGE_CHARS) return dataUrl;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+    const png = canvas.toDataURL('image/png');
+    if (png.length <= MAX_IMAGE_CHARS) return png;
+    return canvas.toDataURL('image/webp', .85);
 }
 
 customElements.define('component-builder-modal', ComponentBuilderModal);

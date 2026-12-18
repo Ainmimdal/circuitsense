@@ -890,13 +890,19 @@ export function registerCustomComponent(componentDef, { persist = true } = {}) {
     const normalized = _normalizeCustomComponent(componentDef);
     if (!normalized) return null;
 
-    registerComponentDefinition(normalized);
-
+    // Store first: a full browser storage must not leave a part that vanishes on reload.
     if (persist && typeof localStorage !== 'undefined') {
         const existing = getStoredCustomComponents().filter(comp => comp.id !== normalized.id);
         existing.push(normalized);
-        localStorage.setItem(CUSTOM_COMPONENTS_KEY, JSON.stringify(existing));
+        try {
+            localStorage.setItem(CUSTOM_COMPONENTS_KEY, JSON.stringify(existing));
+        } catch (error) {
+            console.warn('[Elera] Could not store custom component:', error);
+            return null;
+        }
     }
+
+    registerComponentDefinition(normalized);
 
     if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('elera-custom-components-change', {
