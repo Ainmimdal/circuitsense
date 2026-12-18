@@ -1,7 +1,7 @@
 // Size, framing and file name for "Export image". Pure, so it runs under Node.
 
-// About 300 dpi: sharp in a printed report and still a modest file.
-export const EXPORT_PIXELS_PER_MM = 12;
+// About 400 dpi at real size: sharp in a report or on a slide, still a modest file.
+export const EXPORT_PIXELS_PER_MM = 16;
 export const EXPORT_MARGIN_MM = 6;
 // Browsers refuse canvases past these (Safari caps the area at 16.7M pixels).
 export const EXPORT_MAX_SIDE = 8192;

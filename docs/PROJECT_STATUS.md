@@ -31,7 +31,7 @@ The **legacy schema-v2 engine** (`src/store.js`, `src/services/*`, `src/componen
 - Manual wiring in orthogonal or freestyle mode with optional pitch snap, editable waypoints and segment grips, and per-net inspection.
 - Half-size (400-point) and full-size (830-point) breadboard surfaces from one millimetre topology in `src/core/breadboard-topology.js`.
 - Undo/redo through command transactions. The current project autosaves locally; JSON export and import are available from the toolbar and the Projects dialog.
-- Export > Image (PNG or JPG) saves the circuit as a picture for reports: cropped to the parts, breadboards and wires, about 300 dpi, on a white background, without the grid, pin markers or selection (`src/components/circuit-image-export.js`, sizing in `src/core/image-export.js`).
+- Export > Image (PNG or JPG) saves the circuit as a picture for reports: cropped to the parts, breadboards and wires, about 400 dpi, on a white background, without the grid, pin markers or selection (`src/components/circuit-image-export.js`, sizing in `src/core/image-export.js`).
 - Local-first project library: named projects live in IndexedDB on the device, and the old `localStorage` library migrates on first load. Elera works fully without an account.
 - Optional Google sign-in through Supabase Auth replaces the old mock login. Signed-in projects sync to a row-level-secured `projects` table, with the newest save winning per project and tombstones carrying deletes. Signing out removes that account's synced copies from the device.
 - The toolbar Save button updates the open project; an unnamed circuit opens My projects to name it.
