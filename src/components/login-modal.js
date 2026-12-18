@@ -629,7 +629,7 @@ class LoginModal extends LitElement {
             if (error?.name === 'AbortError' || requestId !== this._modelRequestId) return;
             this._providerModels = [];
             this._modelsStatus = 'failed';
-            this._modelsMessage = `${error?.message || 'Could not load provider models.'} Showing fallback models.`;
+            this._modelsMessage = `Could not load the model list (${String(error?.message || 'no answer').replace(/\.$/, '')}). Showing the built-in list instead.`;
         } finally {
             if (requestId === this._modelRequestId) this._modelsAbortController = null;
         }

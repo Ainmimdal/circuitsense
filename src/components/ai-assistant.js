@@ -2,6 +2,7 @@
 import { LitElement, html, css } from 'lit';
 import { EleraAiAgent } from '../ai/agent.js';
 import { loadAiSettings, providerDefinition } from '../ai/config.js';
+import { splitFencedCode, toolDisplayName } from '../ai/message-format.js';
 import { physicalCircuitStore } from '../physical/circuit-store.js';
 import { faIcon } from '../utils/fa-icons.js';
 
@@ -160,6 +161,10 @@ class AiAssistant extends LitElement {
       font-size: 13px;
       line-height: 1.5;
       max-width: 95%;
+      min-width: 0;
+      box-sizing: border-box;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
     }
 
     .msg-bot {
@@ -180,6 +185,12 @@ class AiAssistant extends LitElement {
       font-size: 12px;
       line-height: 1.5;
       white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .msg-bot .code-block {
+      margin: 6px 0;
+      white-space: normal;
     }
 
     /* Plan list */
@@ -274,6 +285,11 @@ class AiAssistant extends LitElement {
       font-size: 11px;
       color: var(--text);
       font-weight: 600;
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     .toolcall-header .status {
@@ -282,6 +298,8 @@ class AiAssistant extends LitElement {
       padding: 2px 8px;
       border-radius: 8px;
       font-family: inherit;
+      flex-shrink: 0;
+      white-space: nowrap;
     }
 
     .toolcall-header .status.running {
@@ -305,6 +323,7 @@ class AiAssistant extends LitElement {
       color: #71717a;
       line-height: 1.5;
       white-space: pre-wrap;
+      overflow-wrap: anywhere;
     }
 
     .toolcall-body .key {
@@ -322,6 +341,7 @@ class AiAssistant extends LitElement {
       font-size: 10px;
       line-height: 1.45;
       white-space: pre-wrap;
+      overflow-wrap: anywhere;
       max-height: 110px;
       overflow: auto;
     }
@@ -544,6 +564,8 @@ class AiAssistant extends LitElement {
 
     @media (max-width: 900px) {
       .panel {
+        /* Above the validation bar (z-index 300), below drawers and modals. */
+        z-index: 350;
         top: auto;
         left: 0;
         right: 0;
@@ -766,7 +788,7 @@ class AiAssistant extends LitElement {
             <div class="empty-state">
               <div class="sparkle">${faIcon('wand')}</div>
               <p>Describe the Arduino circuit you want to build, and Elera AI will design and wire it for you.</p>
-              <p class="hint">The model can use Elera’s component, wiring, layout, and validation tools.</p>
+              <p class="hint">It can add parts, wire them up, tidy the layout and check your circuit for mistakes.</p>
             </div>
           ` : ''}
 
@@ -802,7 +824,9 @@ class AiAssistant extends LitElement {
           ${this._settings.model || 'Configure a model'}
           ${this._usage.requests
                 ? html` · In ${this._formatTokens(this._usage.inputTokens)} (${this._formatTokens(this._usage.cachedInputTokens)} cached) · Out ${this._formatTokens(this._usage.outputTokens)}`
-                : html` · keys stay in this tab`}
+                : providerDefinition(this._settings.provider).keyless
+                    ? html` · free, no key needed`
+                    : html` · your key stays in this browser tab`}
         </div>
       </div>
     `;
@@ -813,7 +837,9 @@ class AiAssistant extends LitElement {
             case 'user':
                 return html`<div class="msg-user">${m.text}</div>`;
             case 'bot':
-                return html`<div class="msg-bot">${m.text}</div>`;
+                return html`<div class="msg-bot">${splitFencedCode(m.text).map(part => part.type === 'code'
+                    ? html`<div class="code-block"><div class="code-header">${faIcon('fileLines')} ${part.lang || 'Code'}</div><div class="code-content">${part.text}</div></div>`
+                    : part.text)}</div>`;
             case 'error':
                 return html`<div class="msg-error">${m.text}</div>`;
             case 'thinking':
@@ -827,7 +853,7 @@ class AiAssistant extends LitElement {
           <details class="toolcall" ?open=${m.status === 'pending' || m.status === 'running'}>
             <summary class="toolcall-header" title="Show or hide function call details">
               <span class="fn-icon">${faIcon('bolt')}</span>
-              <span class="fn-name">${m.label}()</span>
+              <span class="fn-name" title=${`${m.label}()`}>${toolDisplayName(m.label)}</span>
               <span class="status ${m.status}">${this._statusLabel(m.status)}</span>
             </summary>
             <div class="toolcall-body">${this._renderToolCallBody(m.args)}</div>
