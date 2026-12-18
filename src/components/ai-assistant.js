@@ -365,6 +365,7 @@ class AiAssistant extends LitElement {
     }
     .approval-actions .approve { background: var(--primary); border-color: var(--primary); }
     .approval-actions button:hover { background: var(--primary-hover); }
+    .approval-hint { padding: 5px 12px 0; color: var(--text-muted); font: 500 10px var(--font-ui, 'Public Sans', sans-serif); }
 
     /* Code block */
     .code-block {
@@ -1012,9 +1013,10 @@ class AiAssistant extends LitElement {
             </summary>
             ${m.status === 'pending' ? html`
               <div class="approval-actions">
-                <button class="approve" @click=${() => this._resolveApproval(m.callId, true)}>Apply change</button>
+                <button class="approve" @click=${() => this._resolveApproval(m.callId, true)}>Apply changes</button>
                 <button @click=${() => this._resolveApproval(m.callId, false)}>Reject</button>
               </div>
+              <div class="approval-hint">Applies this step and the rest of this request.</div>
             ` : ''}
             <div class="toolcall-body">${this._renderToolCallBody(m.args)}</div>
             ${m.result ? html`<div class="tool-result">${JSON.stringify(m.result, null, 2)}</div>` : ''}

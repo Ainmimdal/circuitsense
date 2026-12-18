@@ -167,6 +167,7 @@ export class EleraAiAgent {
         this.runUsage = emptyUsage();
         this.running = false;
         this.catalogQueriesThisRun = new Set();
+        this.changesApprovedThisRun = false;
     }
 
     updateSettings(settings) {
@@ -269,6 +270,8 @@ export class EleraAiAgent {
     #shouldRequestApproval(toolEntry) {
         if (!toolEntry.mutating || toolEntry.noApproval) return false;
         if (toolEntry.alwaysConfirm) return true;
+        // One yes covers the rest of the request, so a multi-step build asks once.
+        if (this.changesApprovedThisRun) return false;
         return ['ask-before-apply', 'explain-first'].includes(this.settings.actionMode);
     }
 
@@ -308,7 +311,8 @@ export class EleraAiAgent {
             }
         }
 
-        await this.#emit({ type: 'tool-call', ...eventBase, args, status: this.#shouldRequestApproval(entry) ? 'pending' : 'running' });
+        const needsApproval = this.#shouldRequestApproval(entry);
+        await this.#emit({ type: 'tool-call', ...eventBase, args, status: needsApproval ? 'pending' : 'running' });
         if (signal?.aborted) throw new DOMException('The request was cancelled.', 'AbortError');
 
         if (entry.mutating && this.settings.actionMode === 'suggest-only') {
@@ -317,7 +321,7 @@ export class EleraAiAgent {
             return result;
         }
 
-        if (this.#shouldRequestApproval(entry)) {
+        if (needsApproval) {
             const approved = typeof this.approve === 'function' && await this.approve({
                 callId: call.id, name, args, description: entry.description, alwaysConfirm: entry.alwaysConfirm,
             });
@@ -326,6 +330,7 @@ export class EleraAiAgent {
                 await this.#emit({ type: 'tool-result', ...eventBase, args, status: 'rejected', result });
                 return result;
             }
+            this.changesApprovedThisRun = true;
             await this.#emit({ type: 'tool-call', ...eventBase, args, status: 'running' });
         }
 
@@ -348,6 +353,7 @@ export class EleraAiAgent {
         if (!aiSettingsReady(this.settings)) throw new AiAgentError('Add an API key in AI settings first.', 'MISSING_API_KEY');
         this.running = true;
         this.catalogQueriesThisRun = new Set();
+        this.changesApprovedThisRun = false;
         this.runUsage = emptyUsage();
         this.#compactHistory();
         // The Code tab's buttons say their intent; typed requests are read from their words.
