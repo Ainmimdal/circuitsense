@@ -154,6 +154,15 @@ export function buildEleraProjectContext(store, settings) {
     return `Current Elera project context for this user turn. It is newer than earlier project snapshots: ${JSON.stringify(circuitSnapshot(store, normalized))}`;
 }
 
+// eleraContext only marks the project snapshot inside this agent's history. Providers such as
+// Groq reject unknown message properties, so the mark never leaves the browser; the snapshot
+// itself still reaches the model as the message's content.
+function providerMessage(message) {
+    if (!message?.eleraContext) return message;
+    const { eleraContext, ...rest } = message;
+    return rest;
+}
+
 export class EleraAiAgent {
     constructor({
         store,
@@ -208,7 +217,7 @@ export class EleraAiAgent {
         return [
             { role: 'system', content: buildEleraSystemPrompt(this.store, this.settings) },
             ...(this.summary ? [{ role: 'system', content: `Earlier conversation summary:\n${this.summary}` }] : []),
-            ...this.history,
+            ...this.history.map(providerMessage),
             ...extraMessages,
         ];
     }

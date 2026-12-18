@@ -83,6 +83,31 @@ test('when Groq rate-limits one model, the next model answers', async () => {
     assert.deepEqual(groq.calls.map(call => call.body.model), FREE_AI_MODELS.slice(0, 2));
 });
 
+test('Qwen is the default, and each message reaches Groq with only the fields Groq accepts', async () => {
+    assert.equal(FREE_AI_MODELS[0], 'qwen/qwen3.8-27b');
+    const { AI_PROVIDERS, DEFAULT_AI_SETTINGS } = await import('../src/ai/config.js');
+    assert.deepEqual(AI_PROVIDERS.free.models, FREE_AI_MODELS);
+    assert.equal(DEFAULT_AI_SETTINGS.model, 'qwen/qwen3.8-27b');
+
+    const groq = fakeGroq();
+    const sent = [
+        { role: 'system', content: 'You are Elera.' },
+        { role: 'user', content: 'Current Elera project context: {}', eleraContext: true },
+        { role: 'assistant', content: null, reasoning: 'thinking', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'place_parts', arguments: '{}' } }] },
+        { role: 'tool', tool_call_id: 'c1', name: 'place_parts', content: '{}' },
+    ];
+    const response = await handleAiRequest(ask({ messages: sent, reasoning_effort: 'medium' }, { ip: '3.3.3.3' }), { GROQ_API_KEY: 'k' }, groq.fetchImpl);
+    assert.equal(response.status, 200);
+    const body = groq.calls[0].body;
+    assert.equal(body.model, 'qwen/qwen3.8-27b');
+    assert.deepEqual(body.messages[1], { role: 'user', content: 'Current Elera project context: {}' });
+    assert.equal('reasoning' in body.messages[2], false);
+    assert.equal(body.messages[2].tool_calls[0].id, 'c1');
+    assert.deepEqual(body.messages[3], { role: 'tool', tool_call_id: 'c1', name: 'place_parts', content: '{}' });
+    assert.equal(body.reasoning_format, 'hidden');
+    assert.equal(body.reasoning_effort, undefined, 'gpt-oss reasoning levels are not sent to Qwen');
+});
+
 test('without the Groq secret the relay says the free model is not set up', async () => {
     const response = await handleAiRequest(ask({ messages }, { ip: '4.4.4.4' }), {}, fakeGroq().fetchImpl);
     assert.equal(response.status, 503);

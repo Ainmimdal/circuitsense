@@ -4,7 +4,9 @@
 
 const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
 // The first model is the default; the next ones are tried in order when Groq rate-limits the one before.
-export const FREE_AI_MODELS = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+export const FREE_AI_MODELS = ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
+// Groq rejects any other property on a message (for example "messages[1]: property 'eleraContext' is unsupported").
+const MESSAGE_FIELDS = ['role', 'content', 'name', 'tool_calls', 'tool_call_id'];
 const MAX_BODY_BYTES = 768 * 1024;
 const MAX_OUTPUT_TOKENS = 4096;
 const TIMEOUT_MS = 90_000;
@@ -35,9 +37,17 @@ async function rateLimited(request, env) {
     return recent.length > (Number(env.AI_REQUESTS_PER_MINUTE) || FALLBACK_REQUESTS_PER_MINUTE);
 }
 
+function groqMessage(message) {
+    const clean = {};
+    for (const field of MESSAGE_FIELDS) {
+        if (message?.[field] !== undefined) clean[field] = message[field];
+    }
+    return clean;
+}
+
 // Only these chat-completion fields reach Groq, and the model must be one of FREE_AI_MODELS.
 function groqBody(request, model) {
-    const body = { model, messages: request.messages, stream: false };
+    const body = { model, messages: request.messages.map(groqMessage), stream: false };
     if (Array.isArray(request.tools) && request.tools.length) {
         body.tools = request.tools;
         body.tool_choice = ['none', 'required'].includes(request.tool_choice) ? request.tool_choice : 'auto';
@@ -49,6 +59,8 @@ function groqBody(request, model) {
     if (/gpt-oss/.test(model) && ['low', 'medium', 'high'].includes(request.reasoning_effort)) {
         body.reasoning_effort = request.reasoning_effort;
     }
+    // Qwen thinks before it answers; keep that out of the reply the student reads.
+    if (/qwen/.test(model)) body.reasoning_format = 'hidden';
     return body;
 }
 
