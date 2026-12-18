@@ -22,6 +22,7 @@ import { applyTransform, screenToWorld } from '../physical/geometry.js';
 import { pinExitDirection } from '../physical/routing.js';
 import { editableWirePoints, insertWireWaypoint, moveWireRouteEndpoints, moveWireSegment, moveWireWaypoint, removeWireWaypoint, translateWireRoute } from '../physical/wire-edit.js';
 import { inspectNetAt, inspectWireNet, NET_HOVER_DELAY_MS, resolveNetFocus } from '../physical/net-inspector.js';
+import { WIRE_COLOR_CHOICES } from '../physical/wire-colors.js';
 import { lessonBounds } from '../physical/lessons.js';
 import { faIcon } from '../utils/fa-icons.js';
 import { firstRunHint, LIBRARY_RAIL_MEDIA } from '../core/first-run-hint.js';
@@ -353,6 +354,16 @@ class CircuitCanvas extends LitElement {
         .net-part { min-width: 0; display: flex; flex-direction: column; }
         .net-part span { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .net-part small { color: var(--text-muted); font: 8px/1.2 var(--font-tech, '0xProto', monospace); }
+        .wire-colors { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--panel-border); display: grid; gap: 6px; }
+        .wire-colors > span { color: var(--text-muted); }
+        .wire-swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+        .wire-swatch {
+            width: 20px; height: 20px; padding: 0; border-radius: 50%; cursor: pointer;
+            background: var(--swatch); border: 2px solid var(--panel-border);
+            box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .18);
+        }
+        .wire-swatch:hover { border-color: var(--text-muted); }
+        .wire-swatch.current { border-color: var(--text); box-shadow: 0 0 0 2px var(--primary-hover); }
         .net-pin code { color: var(--text); font: 10px/1.2 var(--font-tech, '0xProto', monospace); }
 
         .property-inspector {
@@ -618,6 +629,7 @@ class CircuitCanvas extends LitElement {
                             `)}
                             ${net.terminals.length ? '' : html`<small>No component pins found on this net.</small>`}
                         </div>
+                        ${this._renderWireColorPicker()}
                     </section>
                 ` : ''}
                 ${propertyInspector ? this._renderPropertyInspector(propertyInspector) : ''}
@@ -626,18 +638,48 @@ class CircuitCanvas extends LitElement {
         `;
     }
 
+    _renderWireColorPicker() {
+        const wire = this.store.project.wires.find(item => item.id === this._selectedWireId);
+        if (!wire) return '';
+        const current = String(wire.color || '').toLowerCase();
+        return html`
+            <div class="wire-colors" role="radiogroup" aria-label="Wire colour"
+                @pointerdown=${event => event.stopPropagation()} @click=${event => event.stopPropagation()}>
+                <span>Wire colour</span>
+                <div class="wire-swatches">
+                    ${WIRE_COLOR_CHOICES.map(choice => html`
+                        <button class="wire-swatch ${current === choice.value ? 'current' : ''}" role="radio"
+                            aria-checked=${current === choice.value ? 'true' : 'false'}
+                            style=${`--swatch:${choice.value}`} title=${choice.label} aria-label=${choice.label}
+                            @click=${() => this._setSelectedWireColor(choice.value)}></button>
+                    `)}
+                </div>
+            </div>
+        `;
+    }
+
+    _setSelectedWireColor(color) {
+        const ids = [...this._selectedWireIds];
+        if (!ids.length) return;
+        if (this.store.setWireColor(ids, color)) {
+            this._status = 'Wire colour changed. Press Ctrl+Z to undo.';
+        }
+        this.requestUpdate();
+    }
+
     _renderHints() {
         const mouse = (icon, label) => html`${faIcon(icon)}${label ? html`<small>${label}</small>` : ''}`;
         const keys = (...names) => names.map(name => html`<kbd>${name}</kbd>`);
         const hints = [
             [mouse('mouseLeft', 'drag'), 'Place or move a part'],
-            [mouse('mouseLeft', 'pin'), 'Click two pins to wire'],
+            [mouse('mouseLeft', 'pin'), 'Click a pin, then another pin to wire'],
+            [mouse('mouseLeft', 'bend'), 'While wiring, click anywhere to add a bend'],
             [mouse('mouseLeft', 'empty'), 'Drag to box-select'],
             [mouse('mouseWheel'), 'Zoom in and out'],
             [keys('Shift'), 'Hold to add to selection'],
             [keys('R'), 'Rotate selected part'],
             [keys('Del'), 'Delete selection'],
-            [keys('Esc'), 'Cancel a wire'],
+            [keys('Esc'), 'Cancel a wire (or right-click)'],
             [keys('Ctrl', 'Z'), 'Undo'],
         ];
         return html`
@@ -838,6 +880,10 @@ class CircuitCanvas extends LitElement {
         this.stage.on('mouseup touchend', event => this._onStageUp(event));
         this.stage.on('mouseleave', event => this._onStageUp(event));
         this.stage.on('click tap', event => this._onStageClick(event));
+        // Right-click cancels a wire being drawn.
+        this.stage.on('contextmenu', event => {
+            if (this._cancelWireDrawing()) event.evt?.preventDefault();
+        });
 
         this._resizeObserver = new ResizeObserver(() => this._resizeStage());
         this._resizeObserver.observe(container);
@@ -1013,6 +1059,7 @@ class CircuitCanvas extends LitElement {
                 // Look at the clicked point itself: a tap on a tablet has no hover before it.
                 if (!isPrimaryPointer(event) || pickHole(this.store.project, this._pointerWorld())) return;
                 event.cancelBubble = true;
+                if (this._addWireBend()) return;
                 this._clearItemSelection();
                 this._selectedSurfaceId = surface.id;
                 this._status = 'Breadboard selected. Press Delete to remove it; mounted parts will remain free.';
@@ -1143,6 +1190,7 @@ class CircuitCanvas extends LitElement {
             line.on('click tap', event => {
                 if (!isPrimaryPointer(event)) return;
                 event.cancelBubble = true;
+                if (this._addWireBend()) return;
                 this._selectWireWithOptions(wire.id, { additive: Boolean(event.evt?.shiftKey), toggle: Boolean(event.evt?.shiftKey), preserveGroup: true });
             });
             line.on('dblclick dbltap', event => {
@@ -2209,6 +2257,7 @@ class CircuitCanvas extends LitElement {
                     return;
                 }
             }
+            if (!event.evt?.shiftKey && this._addWireBend()) return;
             this._selectComponent(component.id, {
                 additive: Boolean(event.evt?.shiftKey),
                 toggle: Boolean(event.evt?.shiftKey),
@@ -2684,22 +2733,38 @@ class CircuitCanvas extends LitElement {
             this._activateTerminal(hole);
             return;
         }
+        // While a wire is being drawn, a click anywhere that is not a pin or hole puts a bend there.
+        if (this._addWireBend()) return;
         if (event.target === this.stage) {
-            if (this.interaction.state.type === 'drawing-wire') {
-                this.interaction.addWireWaypoint(this._lastPointerWorld, {
-                    snap: this.store.manualWireSnap,
-                    gridSize: 2.54,
-                });
-                this._status = 'Wire point added. Keep clicking to shape the wire, then click a pin to finish.';
-                this.requestUpdate();
-                return;
-            }
             if (!event.evt?.shiftKey) this._clearItemSelection();
             this._selectedSurfaceId = null;
             this._status = 'Click a component pin or breadboard hole to start a wire.';
             this._renderComponents();
             this.requestUpdate();
         }
+    }
+
+    // Adds a bend to the wire being drawn, at the clicked point. False when no wire is being drawn.
+    _addWireBend() {
+        if (this.interaction.state.type !== 'drawing-wire') return false;
+        this._lastPointerWorld = this._pointerWorld();
+        this.interaction.addWireWaypoint(this._lastPointerWorld, {
+            snap: this.store.manualWireSnap,
+            gridSize: 2.54,
+        });
+        this._status = 'Bend added. Keep clicking to add bends, then click a pin to finish. Esc or right-click cancels.';
+        this._renderInteractionLayer();
+        this.requestUpdate();
+        return true;
+    }
+
+    _cancelWireDrawing() {
+        if (this.interaction.state.type !== 'drawing-wire') return false;
+        this.interaction.cancel();
+        this._status = 'Wire cancelled.';
+        this._renderInteractionLayer();
+        this.requestUpdate();
+        return true;
     }
 
     _activateTerminal(ref) {

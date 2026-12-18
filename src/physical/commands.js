@@ -305,6 +305,20 @@ export function addWireCommand(wire) {
     };
 }
 
+// Recolours wires without moving them, as one undo step.
+export function setWireColorCommand(wireIds, color) {
+    const ids = new Set(wireIds);
+    return {
+        type: 'set-wire-color',
+        wireIds: [],
+        apply(project) {
+            const wires = project.wires.filter(item => ids.has(item.id));
+            if (!wires.length) throw new Error('No such wire to recolour.');
+            for (const wire of wires) wire.color = color;
+        },
+    };
+}
+
 export function deleteWireCommand(wireId) {
     return {
         type: 'delete-wire',

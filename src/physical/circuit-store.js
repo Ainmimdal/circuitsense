@@ -4,6 +4,7 @@ import { createPhysicalProject, normalizePersistedProject, pruneOrphanReferences
 import { pinExitDirection, routeAllWires, routeWire } from './routing.js';
 import { createRoutingWorkerClient } from './routing-worker-client.js';
 import { moveWireRouteEndpoints } from './wire-edit.js';
+import { setWireColorCommand } from './commands.js';
 
 const STORAGE_KEY = 'elera_physical_project_v5_empty_workspace';
 
@@ -302,6 +303,12 @@ export class PhysicalCircuitStore extends EventTarget {
                 wire.route = { mode: 'manual', waypoints: structuredClone(waypoints) };
             },
         });
+    }
+
+    setWireColor(wireIds, color) {
+        const ids = [].concat(wireIds).filter(id => this.project.wires.some(wire => wire.id === id && wire.color !== color));
+        if (!ids.length) return false;
+        return this.execute(setWireColorCommand(ids, color));
     }
 
     toggleManualWireMode() {

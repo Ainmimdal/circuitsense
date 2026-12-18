@@ -10,10 +10,9 @@ import { layoutDirectClusterV2 } from './direct-layout-v2.js';
 import { pinExitDirection, ROUTING_COMPONENT_MARGIN, ROUTING_WIRE_SEPARATION } from './routing.js';
 import { realizeAutoWireConnections } from './breadboard-auto-wire.js';
 import { validatePhysicalProject } from './validation.js';
+import { SIGNAL_WIRE_COLORS } from './wire-colors.js';
 
-// Twelve, so a circuit with up to twelve signal wires gives each its own colour (AW-08).
-const SIGNAL_COLORS = Object.freeze(['#22d3ee', '#a78bfa', '#f59e0b', '#10b981', '#f472b6', '#60a5fa',
-    '#84cc16', '#fb923c', '#2dd4bf', '#e879f9', '#facc15', '#94a3b8']);
+const SIGNAL_COLORS = SIGNAL_WIRE_COLORS;
 const COMPONENT_GAP = 12;
 const ROW_GAP = 24;
 const CLUSTER_GAP = 42;
