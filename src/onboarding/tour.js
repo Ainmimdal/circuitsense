@@ -57,7 +57,7 @@ export const TOUR_STEPS = Object.freeze([
         targets: ['zoom'],
         demo: 'pan',
         title: 'Zoom and move around',
-        body: 'Scroll to zoom toward the pointer, or use + and −. Hold the scroll wheel down and drag to pan. Fit brings the whole circuit back into view.',
+        body: 'Scroll or pinch to zoom, or use + and −. To pan, hold Space and drag, or drag empty canvas with one finger. Fit brings the whole circuit back into view.',
     }),
     Object.freeze({
         id: 'controls',
