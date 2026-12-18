@@ -15,6 +15,7 @@ import { createComponentInstance } from '../physical/model.js';
 import {
     BreadboardSnapSolver,
     buildBreadboardHoleStates,
+    firstIsolatedMount,
     freeHoleInPinStrip,
     HOLE_OCCUPANCY,
 } from '../physical/placement.js';
@@ -23,6 +24,7 @@ import { circuitPinMap, currentSketch, sketchBoard } from './context.js';
 
 const MAX_COMPONENTS_PER_CALL = 24;
 const MAX_WIRES_PER_CALL = 32;
+const PART_REF_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
 const SIGNAL_COLORS = ['#22d3ee', '#a78bfa', '#f59e0b', '#10b981', '#f472b6', '#60a5fa'];
 
 function objectArgs(value, toolName) {
@@ -141,6 +143,28 @@ function tryMountOnBreadboard(project, component) {
             };
             return true;
         }
+    }
+    return false;
+}
+
+/**
+ * Mount a new part on the first legal breadboard spot whose rows hold nothing yet, so
+ * it never joins another part's row by accident. Returns false for parts that stay off
+ * the board (free footprints, or no room left).
+ */
+function mountIsolated(project, component) {
+    if (getFootprintDefinition(component.footprintId)?.placementMode !== 'breadboard-rigid') return false;
+    for (const surface of project.surfaces || []) {
+        if (!getSurfaceDefinition(surface)) continue;
+        const candidate = firstIsolatedMount(project, component, surface);
+        if (!candidate) continue;
+        component.placement = {
+            type: 'surface',
+            surfaceId: candidate.surfaceId,
+            rotation: candidate.rotation,
+            bindings: structuredClone(candidate.bindings),
+        };
+        return true;
     }
     return false;
 }
@@ -490,6 +514,122 @@ export function createEleraToolRegistry(store) {
                         componentId: component.definitionId,
                         pins: pins.map(pin => ({ ...compactPin(pin, usage.get(pin.pinId) || []),
                             status: usage.get(pin.pinId)?.length ? 'in_use' : 'free' })),
+                    };
+                },
+            }),
+        tool('build_circuit',
+            'Preferred way to build: place every new part and make every connection in ONE call. Give each new part a short ref (like "led1"), then list connections between pins using those refs or existing instance IDs. Parts that fit go on the breadboard, each in rows of its own; a wire to a breadboard leg goes into a free hole in the same row by itself. All or nothing: if anything is not allowed, nothing changes and the error says why. The result includes the new instance IDs and the validation.', {
+                type: 'object',
+                properties: {
+                    parts: {
+                        type: 'array', maxItems: MAX_COMPONENTS_PER_CALL,
+                        description: 'New parts to add. Use exact component IDs (for example arduino-uno, led, resistor).',
+                        items: {
+                            type: 'object',
+                            properties: {
+                                ref: { type: 'string', description: 'Short name for this part, used in connections, e.g. "led1".' },
+                                component_id: { type: 'string' },
+                                x: { type: 'number', description: 'Optional world X position in millimetres.' },
+                                y: { type: 'number', description: 'Optional world Y position in millimetres.' },
+                                rotation: { type: 'number', description: 'Optional rotation in degrees.' },
+                            },
+                            required: ['ref', 'component_id'], additionalProperties: false,
+                        },
+                    },
+                    connections: {
+                        type: 'array', maxItems: MAX_WIRES_PER_CALL,
+                        description: 'Pin-to-pin connections. from and to are a ref from parts or an existing instance ID.',
+                        items: {
+                            type: 'object',
+                            properties: {
+                                from: { type: 'string' }, from_pin: { type: 'string' },
+                                to: { type: 'string' }, to_pin: { type: 'string' },
+                                color: { type: 'string', description: 'Optional #RRGGBB wire color.' },
+                            },
+                            required: ['from', 'from_pin', 'to', 'to_pin'], additionalProperties: false,
+                        },
+                    },
+                    mount_on_breadboard: { type: 'boolean', description: 'Put parts that fit on the breadboard. Defaults to true.' },
+                },
+                required: ['parts', 'connections'], additionalProperties: false,
+            }, {
+                mutating: true,
+                async execute(args) {
+                    const input = objectArgs(args, 'build_circuit');
+                    const parts = Array.isArray(input.parts) ? input.parts : null;
+                    const connections = Array.isArray(input.connections) ? input.connections : null;
+                    if (!parts || parts.length > MAX_COMPONENTS_PER_CALL) throw new TypeError(`parts must be an array of at most ${MAX_COMPONENTS_PER_CALL} items.`);
+                    if (!connections || connections.length > MAX_WIRES_PER_CALL) throw new TypeError(`connections must be an array of at most ${MAX_WIRES_PER_CALL} items.`);
+                    if (!parts.length && !connections.length) throw new TypeError('Give at least one part or one connection.');
+
+                    const draft = structuredClone(store.project);
+                    const instanceByRef = new Map();
+                    const placed = [];
+                    for (const [index, item] of parts.entries()) {
+                        if (!item || typeof item !== 'object') throw new TypeError(`parts[${index}] must be an object.`);
+                        const ref = String(item.ref || '').trim();
+                        if (!PART_REF_PATTERN.test(ref)) throw new TypeError(`parts[${index}].ref must be a short name of letters, digits, - or _, starting with a letter.`);
+                        if (instanceByRef.has(ref) || draft.components.some(component => component.id === ref)) {
+                            throw new TypeError(`The ref "${ref}" is used twice or matches an existing instance ID. Pick another.`);
+                        }
+                        const componentId = String(item.component_id || '').trim();
+                        const definition = getComponentDef(componentId);
+                        const footprint = defaultFootprintForComponent(componentId);
+                        if (!definition || !footprint) {
+                            throw new TypeError(`Unknown or unplaceable component ID "${componentId}" (parts[${index}]). Look it up with list_available_components.`);
+                        }
+                        const fallback = fallbackPosition(draft, draft.components.length);
+                        const component = createComponentInstance({
+                            id: store.newComponentId(),
+                            definitionId: componentId,
+                            footprintId: footprint.id,
+                            x: Number.isFinite(item.x) ? item.x : fallback.x,
+                            y: Number.isFinite(item.y) ? item.y : fallback.y,
+                            rotation: Number.isFinite(item.rotation) ? item.rotation : 0,
+                            properties: { provenance: { kind: 'ai-placed' } },
+                        });
+                        draft.components.push(component);
+                        const mounted = input.mount_on_breadboard !== false && mountIsolated(draft, component);
+                        instanceByRef.set(ref, component.id);
+                        placed.push({
+                            ref, instanceId: component.id, componentId, mounted,
+                            ...(mounted ? { holes: structuredClone(component.placement.bindings) } : {}),
+                        });
+                    }
+
+                    const resolve = (value, label) => {
+                        const key = String(value || '').trim();
+                        if (instanceByRef.has(key)) return instanceByRef.get(key);
+                        if (draft.components.some(component => component.id === key)) return key;
+                        throw new TypeError(`${label} "${key}" is neither a ref in parts nor an existing instance ID.`);
+                    };
+                    const planned = addConnectionsToDraft(draft, connections.map((item, index) => {
+                        if (!item || typeof item !== 'object') throw new TypeError(`connections[${index}] must be an object.`);
+                        return {
+                            fromInstanceId: resolve(item.from, `connections[${index}].from`), fromPin: item.from_pin,
+                            toInstanceId: resolve(item.to, `connections[${index}].to`), toPin: item.to_pin, color: item.color,
+                        };
+                    }));
+                    const introduced = newErrorsIntroduced(store.project, draft);
+                    if (introduced.length) throw new Error(`Build rejected, nothing was changed: ${introduced.map(issue => issue.message).join(' ')}`);
+                    const added = planned.wires.map(wire => {
+                        const id = store.newWireId();
+                        wire.id = id;
+                        return id;
+                    });
+                    store.transaction('ai-build-circuit', project => {
+                        project.components = draft.components;
+                        project.wires = draft.wires;
+                    });
+                    await store.whenRoutesSettled?.();
+                    return {
+                        status: 'success',
+                        placed,
+                        addedWireIds: added,
+                        skippedConnections: connections.length - added.length,
+                        ...breadboardHoleReport(planned.breadboardHoles),
+                        warnings: planned.warnings,
+                        validation: summarizeValidation(store.project),
                     };
                 },
             }),

@@ -490,6 +490,71 @@ test('connect_pins names an empty row when a leg row has no free hole', async ()
     assert.equal(store.project.wires.length, wiresBefore);
 });
 
+test('build_circuit places and wires a whole circuit in one call and one undo step', async () => {
+    const store = emptyStore();
+    const registry = createEleraToolRegistry(store);
+    const historyBefore = store.history.length;
+    const result = await registry.get('build_circuit').execute({
+        parts: [
+            { ref: 'uno', component_id: 'arduino-uno' },
+            { ref: 'led1', component_id: 'led' },
+            { ref: 'r1', component_id: 'resistor' },
+            { ref: 'led2', component_id: 'led' },
+        ],
+        connections: [
+            { from: 'uno', from_pin: '13', to: 'r1', to_pin: '1' },
+            { from: 'r1', from_pin: '2', to: 'led1', to_pin: 'A' },
+            { from: 'led1', from_pin: 'C', to: 'uno', to_pin: 'GND.1' },
+            { from: 'uno', from_pin: '12', to: 'led2', to_pin: 'A' },
+        ],
+    });
+
+    assert.equal(result.status, 'success');
+    assert.equal(store.history.length, historyBefore + 1);
+    assert.equal(store.project.components.length, 4);
+    assert.equal(result.addedWireIds.length, 4);
+    assert.equal(result.validation.valid, true);
+    const byRef = Object.fromEntries(result.placed.map(item => [item.ref, item]));
+    assert.equal(byRef.led1.mounted, true);
+    assert.equal(byRef.led2.mounted, true);
+    const rows = holes => Object.values(holes).map(hole => hole.replace(/^[A-Z]+/, ''));
+    assert.ok(!rows(byRef.led1.holes).some(row => rows(byRef.led2.holes).includes(row)),
+        'each LED gets rows of its own');
+    const nets = new ConnectivityResolver(store.project);
+    const pin = (ref, pinId) => ({ type: 'component-pin', componentId: byRef[ref].instanceId, pinId });
+    assert.ok(nets.areConnected(pin('uno', '13'), pin('r1', '1')));
+    assert.ok(nets.areConnected(pin('r1', '2'), pin('led1', 'A')));
+    assert.ok(nets.areConnected(pin('led1', 'C'), pin('uno', 'GND.1')));
+    assert.ok(!nets.areConnected(pin('led1', 'A'), pin('led2', 'A')));
+
+    await registry.get('arrange_components').execute({});
+    assert.equal(validatePhysicalProject(store.project).errors.length, 0, 'layout keeps the build valid');
+});
+
+test('build_circuit changes nothing when one connection is not allowed', async () => {
+    const store = emptyStore();
+    const registry = createEleraToolRegistry(store);
+    const historyBefore = store.history.length;
+    await assert.rejects(() => registry.get('build_circuit').execute({
+        parts: [{ ref: 'esp', component_id: 'esp32-devkit-v1' }, { ref: 'servo1', component_id: 'servo' }],
+        connections: [{ from: 'esp', from_pin: 'D34', to: 'servo1', to_pin: 'PWM' }],
+    }), /PWM|output/i);
+    await assert.rejects(() => registry.get('build_circuit').execute({
+        parts: [{ ref: 'led1', component_id: 'led' }],
+        connections: [{ from: 'led1', from_pin: 'A', to: 'nothing', to_pin: '1' }],
+    }), /neither a ref in parts nor an existing instance ID/);
+    assert.equal(store.project.components.length, 0);
+    assert.equal(store.project.wires.length, 0);
+    assert.equal(store.history.length, historyBefore);
+});
+
+test('system prompt sends a new build through one build_circuit call', () => {
+    const prompt = buildEleraSystemPrompt(emptyStore(), { apiKey: 'key' });
+    assert.match(prompt, /ONE build_circuit call/);
+    assert.match(prompt, /never delete or move parts to make room for a wire/);
+    assert.ok(createEleraToolRegistry(emptyStore()).get('build_circuit').mutating);
+});
+
 test('find_compatible_pins batches requirements and narrows authoritative MCU candidates', async () => {
     const store = emptyStore();
     const registry = createEleraToolRegistry(store);
