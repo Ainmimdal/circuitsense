@@ -58,3 +58,10 @@ test('Arduino code is split into coloured tokens and whole sketches are recognis
     assert.equal(isWholeSketch('void setup() {}\nvoid loop() {}'), true);
     assert.equal(isWholeSketch('digitalWrite(9, HIGH);'), false);
 });
+
+test('Markdown tables become table blocks without the separator line', async () => {
+    const { parseMarkdownBlocks } = await import('../src/ai/message-format.js');
+    const blocks = parseMarkdownBlocks('Wires:\n| From | To |\n|---|:---:|\n| D9 | LED |\nDone.');
+    assert.deepEqual(blocks.map(block => block.type), ['paragraph', 'table', 'paragraph']);
+    assert.deepEqual(blocks[1].rows, [['From', 'To'], ['D9', 'LED']]);
+});
