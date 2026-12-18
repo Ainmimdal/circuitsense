@@ -5,6 +5,7 @@ import { distance } from '../physical/geometry.js';
 import { componentPinRef, resolveConnectionWorldPoint, surfaceHoleRef } from '../physical/model.js';
 import { pinExitDirection } from '../physical/routing.js';
 import { getFootprintDefinition } from '../physical/footprints.js';
+import { autoWireColor } from '../physical/wire-colors.js';
 
 const WIRE_GRID = 2.54;
 
@@ -226,7 +227,7 @@ export class InteractionController extends EventTarget {
             from,
             to: structuredClone(legalRef),
             route: { mode: 'manual', waypoints: points.slice(1, -1) },
-            color: '#22d3ee',
+            color: autoWireColor(this.store.project, from, legalRef),
         }));
         this.#emit();
         return 'completed';
