@@ -2,7 +2,9 @@
 
 Everything needed to run the user acceptance test (UAT) of Elera with people who have never built a circuit: the plan, the session script, the tasks, the consent form, the questionnaires and how to score them. Print sections 5 to 8 once per participant.
 
-The test has five tasks. Each of the six project objectives in Chapter 1 of the report is covered by at least one task, so the UAT checks the main features of the system and not only the lessons.
+The test has five tasks. Each of the six project objectives in Chapter 1 of the report is covered by at least one task, so the UAT checks the main features of the system and not only the lessons. Task 3 is the main task. It tests Auto Wire and Auto Layout separately, each in the situation it is meant for, and checks whether the participant can tell which one to use.
+
+A ready-to-print pack (the forms below laid out one per page) and the prepared Task 2 circuit and Task 5 picture are in the `UAT pack` folder next to the report drafts.
 
 Check your department's requirements before recruiting. Some faculties need supervisor sign-off or an ethics form for any study with human participants, and participants under 18 need a parent's or guardian's consent.
 
@@ -17,13 +19,16 @@ Check your department's requirements before recruiting. Some faculties need supe
 
 **Table 1. Tasks and the objectives they cover**
 
+Auto Wire and Auto Layout do different jobs. **Auto Wire** connects the parts that are already placed and never moves them. Use it when the parts are where you want them. **Auto Layout** moves the parts into a tidy arrangement, connects them and routes the wires. Use it when the parts are scattered or the circuit looks messy.
+
 | Task | Objective covered | What the participant does | Limit |
 |---|---|---|---|
 | T1 | 1. Circuit builder (with the guided lessons) | Builds the Blink lesson by placing and wiring parts, then runs it | 6 min |
 | T2 | 2. Real-time validation | Reads a validation message and fixes the wiring mistake it describes | 3 min |
-| T3 | 3. Auto Wire and 4. Component library | Finds a buzzer in the parts library, adds it and lets Auto Wire connect it | 3 min |
+| T3a | 3. Auto Wire and 4. Component library | Finds parts in the library, puts them on the breadboard where they like, then connects them without moving them (Auto Wire) | 3 min |
+| T3b | 3. Auto Layout and 4. Component library | Adds two more parts anywhere, then lets Elera tidy the whole circuit and connect it (Auto Layout), and judges whether the wiring is clear | 3 min |
 | T4 | 5. AI assistant | Asks the assistant to add an LED on pin 9 and accepts the change | 3 min |
-| T5 | 6. Component builder | Makes a custom part from a picture and adds it to the circuit | 5 min |
+| T5 | 6. Component builder | Makes a custom part from a picture and adds it to the circuit | 4 min |
 
 Targets for the report (confirm with your supervisor): at least 80% of participants complete each task without help, a mean SUS of 68 or more (68 is the commonly cited average across systems), and a rise in mean confidence.
 
@@ -39,8 +44,8 @@ Targets for the report (confirm with your supervisor): at least 80% of participa
 - A laptop with a mouse (trackpads make dragging harder and would measure the trackpad, not Elera), Chrome or Edge, screen at 1366x768 or larger.
 - Elera open on the deployed site in a fresh private window for each participant, so no earlier project or tutorial state carries over.
 - **AI assistant (for T4).** T4 uses the free AI model built into Elera, which is selected by default, so nobody needs an API key. Before each participant, open the AI assistant, send "hello" to check that it answers, then clear the chat. Leave the action mode on "Ask before applying".
-- **Task 2 circuit.** Prepare once: build the Blink circuit and delete the wire from the LED's short leg (C) to the ground rail. Elera then warns that the LED's pin C is not connected. Use the "Copy a link to this circuit" button and keep the link. Open it in a new tab just before T2.
-- **Task 5 picture.** Put a clear photo of a small three-pin module (for example a sound sensor with pins labelled VCC, GND and OUT) on the desktop as `module.png`.
+- **Task 2 circuit.** Already made: the Blink circuit with the wire from the LED's short leg (C) to the ground rail removed. Elera shows the warning "LED (led) pin C needs a ground (GND) connection." Double-click `Task 2 circuit.url` in the pack folder and press **Open shared circuit**. If the link does not open, use **Import** with `task2-broken-blink.json` instead.
+- **Task 5 picture.** Already made: copy `module.png` from the pack folder to the desktop. It is a sound sensor module with three pins labelled VCC, GND and OUT. Elera's pin finder detects exactly these three pins.
 - Sound on.
 - A stopwatch, a printed observer sheet (section 7) and pen. Screen recording is optional and needs the extra consent tick in section 5.
 - Run one pilot session with someone outside the study first and fix anything in this script that confused them. Do not count the pilot's data.
@@ -48,7 +53,18 @@ Targets for the report (confirm with your supervisor): at least 80% of participa
 
 T1 runs the lesson's own sketch, which is compiled in advance, so the compile server does not need to be online for this test.
 
-One session takes about 25 minutes.
+One session takes about 25 to 30 minutes.
+
+### Setting up between tasks
+
+| Before | Researcher does |
+|---|---|
+| T1 | Fresh private window on the live site. |
+| T2 | Open the Task 2 link and press Open shared circuit. |
+| T3a | Press the bin icon (Delete all components) and confirm, so only the empty breadboard is left. |
+| T3b | Nothing. The participant continues from T3a. |
+| T4 | Delete all components, then click **Arduino Uno** in the parts library once. |
+| T5 | Nothing. |
 
 ## 4. Session script
 
@@ -57,7 +73,7 @@ Read the quoted parts aloud so every participant hears the same thing.
 1. **Welcome and consent (3 min).** "Thank you for helping. I am testing a website that teaches people to build electronic circuits. I am testing the website, not you. There are no wrong answers, and anything that is confusing is the website's fault and exactly what I need to find. You can stop at any time without giving a reason." Give them section 5. They sign before anything else happens.
 2. **Before questionnaire (2 min).** Section 6, part A.
 3. **Thinking aloud (30 s).** "While you work, please say what you are looking at and what you are trying to do. I will stay quiet so I do not influence you. If you are truly stuck, tell me and I will give a small hint."
-4. **Tasks (about 15 min, 20 min at most).** Hand over one task card at a time (section 8). Start the stopwatch when they finish reading the card. Stop it when they say they are done or the time limit passes.
+4. **Tasks (about 18 min, 22 min at most).** Hand over one task card at a time (section 8). Start the stopwatch when they finish reading the card. Stop it when they say they are done or the time limit passes.
 5. **After questionnaire (4 min).** Section 6, parts B and C.
 6. **One question (1 min).** "What was the most confusing moment?" Write down their words, not your summary.
 7. **Thank them.** Do not explain or defend the design during the session.
@@ -142,11 +158,23 @@ One per participant. Participant: P____ Date: ________ Elera version: ________
 
 | Task | Objective | Time (mm:ss) | Finished? (Y / N / timed out) | Highest help level (0 to 3) | Notes |
 |---|---|---|---|---|---|
-| T1 Blink lesson and run | 1 | | | | |
-| T2 Fix the warning | 2 | | | | |
-| T3 Buzzer with Auto Wire | 3, 4 | | | | Found buzzer by search / by browsing |
+| T1 Blink lesson and run | 1 | | | | Used Show me / Skip: ___ times |
+| T2 Fix the warning | 2 | | | | Read the message first? Y / N |
+| T3a Connect without moving | 3, 4 | | | | |
+| T3b Tidy and connect | 3, 4 | | | | |
 | T4 AI assistant | 5 | | | | Pressed Apply change? Y / N |
 | T5 Own part | 6 | | | | Used the pin suggestions? Y / N |
+
+**Task 3 details**
+
+| | T3a | T3b |
+|---|---|---|
+| Button they pressed first (Auto Wire / Auto Layout / other) | | |
+| Right choice? (T3a: Auto Wire, T3b: Auto Layout) | Y / N | Y / N |
+| Wires they fixed by hand afterwards | | |
+| Validation errors left at the end | | |
+| Clarity rating said aloud (1 to 5, T3b only) | | |
+| Wires they said look wrong or hard to follow (T3b only) | | |
 
 Notes (time, what they did, what they said). Mark each with C (confusion), E (error), D (delight) or S (suggestion):
 
@@ -168,17 +196,26 @@ Limit 6 minutes. Done when the lesson's circuit is finished and the simulated LE
 
 Limit 3 minutes. Done when the LED's warning is gone from the validation bar. Note whether they read the message before acting.
 
-> **Task 3.** Start a new, empty circuit. Find a **buzzer** in the list of parts, add it next to the Arduino, then let Elera connect it for you.
+Hand over this help line with both Task 3 cards and leave it on the table:
 
-Limit 3 minutes. Done when the buzzer is wired to a digital pin and GND by Auto Wire and validation shows no errors. If they wire it by hand instead, it counts as finished but note it, since Auto Wire was not used.
+> **Auto Wire** connects the parts you have already placed. It does not move them.
+> **Auto Layout** moves all the parts into a tidy layout, then connects them.
 
-> **Task 4.** Ask the AI assistant to add an LED on pin 9 to your circuit, and let it make the change.
+> **Task 3a.** Find an **Arduino Uno**, an **LED** and a **buzzer** in the list of parts and put them on the breadboard, wherever you like. You are happy with where they are. Now connect everything without moving the parts.
+
+Limit 3 minutes. Done when the parts are wired and validation shows no errors. The right tool is Auto Wire. Record the first button they press. If they press Auto Layout, it still finishes the task, but mark "Right choice" as N because their parts were moved.
+
+> **Task 3b.** Now add a **push button** and a **distance sensor (HC-SR04)** anywhere on the empty space around the breadboard. The circuit is now messy. Let Elera arrange everything neatly and connect it. Then tell me: from 1 (very hard) to 5 (very easy), how easy is it to follow each wire from the Arduino to its part? Does any wire look wrong?
+
+Limit 3 minutes. Done when every part is wired, validation shows no errors and they have given the rating. The right tool is Auto Layout. If the circuit goes partly off screen after Auto Layout, note whether they find the fit-to-screen button by themselves.
+
+> **Task 4.** *(The researcher clears the canvas and adds an Arduino Uno.)* Ask the AI assistant to add an LED on pin 9 to your circuit, and let it make the change.
 
 Limit 3 minutes. Done when the assistant has placed and wired the LED, the participant has pressed Apply change, and validation shows no errors. Note the exact words they typed.
 
 > **Task 5.** Elera does not have every part. Make your own part from the picture `module.png` on the desktop. It has three pins: VCC, GND and OUT. Then add it to your circuit.
 
-Limit 5 minutes. Done when the new part, with its three pins named, is on the canvas.
+Limit 4 minutes. Done when the new part, with its three pins named VCC, GND and OUT, is on the canvas. Elera suggests the three pins by itself. Note whether they accept the suggestion or place pins by hand.
 
 ## 9. Scoring and reporting
 
@@ -187,6 +224,8 @@ Enter the results in a spreadsheet with one row per participant.
 **Effectiveness (Q1).** For each task: completion rate = participants who finished within the limit at help level 0 or 1, divided by all participants. Report level 2 separately as "completed with help". Because each task maps to an objective (Table 1), report the result per objective in Table 4.7 of the report.
 
 **Efficiency (Q2).** Median and range of time on task, counting only those who finished. With this few participants the median is more honest than the mean.
+
+**Auto Wire and Auto Layout (Task 3).** Report how many participants picked the right tool in T3a and in T3b, the total wires fixed by hand, the validation errors left, and the mean clarity rating from T3b. A high clarity rating with no hand fixes shows that the automatic wiring is readable to beginners.
 
 **Satisfaction (Q3).** SUS score per participant:
 
