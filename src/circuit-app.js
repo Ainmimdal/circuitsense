@@ -179,6 +179,7 @@ class CircuitApp extends LitElement {
       .export-menu summary::-webkit-details-marker { display: none; }
       .export-menu .mode-popover { left: 0; right: auto; width: 210px; }
       .action-popover .toolbar-btn { width: 100%; justify-content: flex-start; font-size: 10px; padding-inline: 14px; }
+      .action-popover .phone-save { display: none; }
 
       .avatar {
         width: 34px;
@@ -283,6 +284,7 @@ class CircuitApp extends LitElement {
         .tool-cluster.history .toolbar-btn:not(.icon-only) { display: none; }
         .action-overflow { display: block; }
         .code-btn { display: none; }
+        .action-popover .phone-save { display: inline-flex; }
         .mode-overflow summary, .action-overflow summary { width: 34px; padding: 0; justify-content: center; }
         .summary-label { display: none; }
         .mode-popover { position: fixed; top: 52px; right: 8px; }
@@ -831,6 +833,7 @@ class CircuitApp extends LitElement {
           <details class="action-overflow">
             <summary title="More actions" aria-label="More actions">${faIcon('ellipsis')}<span class="summary-label">More</span></summary>
             <div class="mode-popover action-popover">
+              <button class="toolbar-btn btn-action phone-save" @click=${event => this._runOverflowAction(event, this._saveProject)}>${faIcon('save')} Save project</button>
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._openLessons)}>${faIcon('graduation')} Learn</button>
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._toggleCode)}>${faIcon('play')} Code and simulate</button>
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._cleanupWires)}>${faIcon('wrench')} Clean wire routes</button>
