@@ -105,6 +105,12 @@ The electrical checks read the resolved connectivity graph, so a connection thro
 
 `scripts/convert-fritzing-part.mjs` converts `.fzpz` archives into `public/converted-parts/`. The checked-in catalog has 12 part families from 13 archives (two Pololu DRV8833 archives share one ID). See [FRITZING_PART_IMPORT.md](FRITZING_PART_IMPORT.md).
 
+The in-app custom component builder (`src/components/component-builder-modal.js`, decisions in `src/core/custom-part-pins.js`) turns an uploaded image into a free (jumper-wired) part:
+
+- SVG uploads get pins placed automatically from Fritzing connector ids (`connector0pin`), elements named `pin-NAME` or with `data-pin`, or rows of matching round or square pads; short printed labels beside the pins (VCC, GND, SDA) become pin names.
+- Photos (PNG, JPG, WebP) have no automatic detection. Students click on each pin, or use Add pin row to place a whole header with two clicks. Large photos are scaled to 1200 px so they fit in browser storage.
+- Pin types are guessed from the names, duplicate or empty names block saving, and saved custom parts can be edited again: renamed pins keep their wires, and removing a pin that has wires asks first.
+
 ## Smart-button contract
 
 | Command | Owns | Must preserve |
