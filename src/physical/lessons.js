@@ -9,7 +9,7 @@ import { getComponentDef } from '../component-library.js';
 // breadboards, then boards, then parts, then power, ground and signal wires.
 
 const WIRE_ORDER = { power: 0, ground: 1, signal: 2 };
-const RAILS = { TP: 'top + rail', TN: 'top − rail', BP: 'bottom + rail', BN: 'bottom − rail' };
+const RAILS = { TP: 'top red + rail', TN: 'top blue − rail', BP: 'bottom red + rail', BN: 'bottom blue − rail' };
 const PIN_NAMES = {
     led: { A: 'long leg', C: 'short leg' },
     'rgb-led': { COM: 'longest leg (common −)', R: 'red leg', G: 'green leg', B: 'blue leg' },

@@ -1254,12 +1254,13 @@ class CircuitCanvas extends LitElement {
                 strokeWidth: .72,
                 lineCap: 'round',
                 lineJoin: 'round',
-                shadowColor: this._themeColor('--primary-hover'),
-                shadowBlur: 2.2,
+                // A lesson picture marks the step's wire with a glow and no editing handles.
+                shadowColor: this._themeColor(this.preview ? '--accent' : '--primary-hover'),
+                shadowBlur: this.preview ? 6 : 2.2,
                 shadowOpacity: 1,
                 listening: false,
             }));
-            if (this._selectedWireIds.size === 1 && this._selectedComponentIds.size === 0) {
+            if (!this.preview && this._selectedWireIds.size === 1 && this._selectedComponentIds.size === 0) {
                 if (this.store.manualWireMode === 'orthogonal') this._addWireSegmentHandles(wire, route, line);
                 this._addWireWaypointHandles(wire, route, line);
             }

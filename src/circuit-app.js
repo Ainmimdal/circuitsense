@@ -228,7 +228,7 @@ class CircuitApp extends LitElement {
         .logo-mark { width: 25px; height: 25px; }
         .toolbar { flex: 0 1 auto; }
         .account-cluster .projects-btn { display: none; }
-        .canvas-wrapper.ai-open, .canvas-wrapper.guide-open { margin-right: 0; }
+        .canvas-wrapper.ai-open { margin-right: 0; }
         .sidebar-shell {
           position: absolute;
           inset: 0 auto 0 0;
@@ -293,6 +293,12 @@ class CircuitApp extends LitElement {
       @media (max-width: 380px) {
         .toolbar-btn.learn { width: 34px; padding: 0; }
         .toolbar-btn.learn .btn-label { display: none; }
+      }
+
+      /* On a phone the lesson guide is a bottom sheet; the canvas keeps the top part. */
+      @media (max-width: 600px) {
+        .main { --guide-sheet-height: min(56vh, 480px); }
+        .canvas-wrapper.guide-open { margin-right: 0; margin-bottom: var(--guide-sheet-height); }
       }
     `;
 

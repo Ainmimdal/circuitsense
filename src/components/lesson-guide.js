@@ -20,8 +20,8 @@ const CODE_TOKENS = /(\/\/.*$)|("(?:[^"\\]|\\.)*")|\b(void|int|const|if|else|for
 
 // What to physically do for each kind of step; the guide checks the result by itself.
 const HOW_TO = {
-    surface: 'Drag a breadboard from the Parts library on the left onto the canvas.',
-    component: 'Find it in the Parts library on the left (already searched for you) and drag it onto the glowing outline.',
+    surface: 'Drag a breadboard from the Parts library onto the canvas.',
+    component: 'Find it in the Parts library (already searched for you) and drag it onto the glowing outline.',
     wire: 'Click one glowing end, then click the other. The wire draws itself.',
 };
 
@@ -166,8 +166,8 @@ class LessonGuide extends LitElement {
             background: var(--accent);
             border-radius: 50%;
         }
-        .watch { display: flex; align-items: center; gap: 8px; margin-top: 14px; color: var(--text-muted); font-size: 11.5px; }
-        .watch i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+        .watch { display: flex; align-items: baseline; gap: 8px; margin-top: 14px; color: var(--text-muted); font-size: 11.5px; }
+        .watch i { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 
         .list-toggle {
             display: flex;
@@ -265,6 +265,18 @@ class LessonGuide extends LitElement {
         .ok.warn { color: var(--accent-ics); }
 
         @media (max-width: 900px) { :host { width: min(372px, 100%); } }
+        /* Phone: a bottom sheet under the canvas (circuit-app leaves that much room), so the circuit stays in view. */
+        @media (max-width: 600px) {
+            :host { top: auto; left: 0; width: 100%; height: var(--guide-sheet-height, 56vh); border-left: 0; border-top: 1px solid var(--panel-border); }
+            header { padding: 10px 14px 8px; }
+            h2 { font-size: 16px; }
+            .progress { margin-top: 8px; }
+            .count { margin-top: 5px; }
+            .scroll { padding: 12px 14px; }
+            .card { padding: 14px; }
+            .map { height: 150px; margin-bottom: 10px; }
+            footer { padding: 10px 14px; }
+        }
     `;
 
     constructor() {
