@@ -3,7 +3,25 @@ export const AI_KEY_SESSION_STORAGE_KEY = 'elera_ai_api_key';
 export const MIN_AI_TOOL_ROUNDS = 5;
 export const MAX_AI_TOOL_ROUNDS = 50;
 
+// The free built-in model: the site's own Worker (worker/index.js) relays it to Groq, so
+// students need no key. VITE_FREE_AI_URL points elsewhere, for example during `npm run dev`.
+export const FREE_AI_BASE_URL = (() => {
+    const configured = import.meta.env?.VITE_FREE_AI_URL || globalThis.process?.env?.VITE_FREE_AI_URL;
+    if (configured) return String(configured).replace(/\/+$/, '');
+    const origin = globalThis.location?.origin;
+    return origin && /^https?:/.test(origin) ? `${origin}/api/ai` : '';
+})();
+export const AI_SETTINGS_VERSION = 2;
+
 export const AI_PROVIDERS = Object.freeze({
+    free: Object.freeze({
+        id: 'free',
+        label: 'Free built-in model (no key needed)',
+        shortLabel: 'Free model',
+        baseUrl: FREE_AI_BASE_URL,
+        models: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'],
+        keyless: true,
+    }),
     deepseek: Object.freeze({
         id: 'deepseek',
         label: 'DeepSeek',
@@ -39,10 +57,10 @@ export const AI_PROVIDERS = Object.freeze({
 });
 
 export const DEFAULT_AI_SETTINGS = Object.freeze({
-    provider: 'deepseek',
+    provider: 'free',
     apiKey: '',
     baseUrl: '',
-    model: AI_PROVIDERS.deepseek.models[0],
+    model: AI_PROVIDERS.free.models[0],
     reasoning: 'balanced',
     actionMode: 'ask-before-apply',
     includeCircuitJson: true,
@@ -73,6 +91,16 @@ function setStorageValue(storage, key, value) {
 
 export function providerDefinition(providerId) {
     return AI_PROVIDERS[providerId] || AI_PROVIDERS.custom;
+}
+
+/** True when the provider works without a key (the free built-in model). */
+export function providerIsKeyless(providerId) {
+    return Boolean(providerDefinition(providerId).keyless);
+}
+
+/** The assistant can run: the free model, or a provider with a key. */
+export function aiSettingsReady(settings) {
+    return providerIsKeyless(settings?.provider) || Boolean(String(settings?.apiKey || '').trim());
 }
 
 export function normalizeAiSettings(raw = {}) {
@@ -110,16 +138,20 @@ export function loadAiSettings({ local = globalThis.localStorage, session = glob
     delete persisted.apiKey;
     if (migratedKey) setStorageValue(local, AI_SETTINGS_STORAGE_KEY, JSON.stringify(persisted));
 
-    return normalizeAiSettings({
-        ...persisted,
-        apiKey: storageValue(session, AI_KEY_SESSION_STORAGE_KEY) || migratedKey,
-    });
+    // Settings saved before the free model existed defaulted to a provider that needs a key.
+    // Move them to the free model unless this tab already has a key for that provider.
+    const tabKey = storageValue(session, AI_KEY_SESSION_STORAGE_KEY) || migratedKey;
+    if ((persisted.settingsVersion || 1) < AI_SETTINGS_VERSION && !tabKey) {
+        persisted = { ...persisted, provider: 'free', model: AI_PROVIDERS.free.models[0], baseUrl: '' };
+    }
+
+    return normalizeAiSettings({ ...persisted, apiKey: tabKey });
 }
 
 export function saveAiSettings(settings, { local = globalThis.localStorage, session = globalThis.sessionStorage } = {}) {
     const normalized = normalizeAiSettings(settings);
     const { apiKey, ...persisted } = normalized;
-    setStorageValue(local, AI_SETTINGS_STORAGE_KEY, JSON.stringify(persisted));
+    setStorageValue(local, AI_SETTINGS_STORAGE_KEY, JSON.stringify({ ...persisted, settingsVersion: AI_SETTINGS_VERSION }));
     setStorageValue(session, AI_KEY_SESSION_STORAGE_KEY, apiKey);
     return normalized;
 }
@@ -130,6 +162,7 @@ export function providerBaseUrl(settings) {
     const baseUrl = (definition.configurableBaseUrl && normalized.baseUrl
         ? normalized.baseUrl
         : definition.baseUrl).replace(/\/+$/, '');
+    if (!baseUrl && definition.keyless) throw new TypeError('The free AI model is not available on this site. Choose a provider and add your own key in AI settings.');
     if (!baseUrl) throw new TypeError('A base URL is required for a custom provider.');
 
     let parsed;

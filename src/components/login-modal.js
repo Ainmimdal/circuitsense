@@ -4,6 +4,7 @@ import {
     AI_PROVIDERS,
     MAX_AI_TOOL_ROUNDS,
     MIN_AI_TOOL_ROUNDS,
+    aiSettingsReady,
     loadAiSettings,
     providerDefinition,
     saveAiSettings,
@@ -540,10 +541,12 @@ class LoginModal extends LitElement {
 
     _saveAiSettings() {
         this._aiSettings = saveAiSettings(this._aiSettings);
-        this._testStatus = this._aiSettings.apiKey.trim() ? 'ready' : 'missing';
-        this._testMessage = this._aiSettings.apiKey
-            ? 'Configuration saved. The key remains only for this browser tab.'
-            : 'Add an API key before running Elera AI.';
+        this._testStatus = aiSettingsReady(this._aiSettings) ? 'ready' : 'missing';
+        this._testMessage = this._keyless()
+            ? 'Configuration saved. Elera AI uses the free built-in model.'
+            : this._aiSettings.apiKey
+                ? 'Configuration saved. The key remains only for this browser tab.'
+                : 'Add an API key before running Elera AI.';
         this.dispatchEvent(new CustomEvent('ai-settings-updated', {
             detail: { settings: { ...this._aiSettings, apiKey: '' } },
             bubbles: true,
@@ -580,7 +583,7 @@ class LoginModal extends LitElement {
     _scheduleModelRefresh(delay = 0) {
         clearTimeout(this._modelsRefreshTimer);
         this._modelsRefreshTimer = null;
-        if (!this._aiSettings.apiKey.trim()) return;
+        if (!aiSettingsReady(this._aiSettings)) return;
         this._modelsRefreshTimer = setTimeout(() => {
             this._modelsRefreshTimer = null;
             if (this.open && this._activeTab === 'keys' && this._modelsStatus === 'idle') {
@@ -598,7 +601,7 @@ class LoginModal extends LitElement {
     async _refreshModels() {
         clearTimeout(this._modelsRefreshTimer);
         this._modelsRefreshTimer = null;
-        if (!this._aiSettings.apiKey.trim()) {
+        if (!aiSettingsReady(this._aiSettings)) {
             this._modelsStatus = 'missing';
             this._modelsMessage = 'Add an API key to load models available to your account.';
             return;
@@ -668,7 +671,7 @@ class LoginModal extends LitElement {
     }
 
     async _testConnection() {
-        if (!this._aiSettings.apiKey.trim()) {
+        if (!aiSettingsReady(this._aiSettings)) {
             this._testStatus = 'missing';
             return;
         }
@@ -709,6 +712,10 @@ class LoginModal extends LitElement {
             .join('') || 'U';
     }
 
+    _keyless() {
+        return Boolean(providerDefinition(this._aiSettings.provider).keyless);
+    }
+
     _providerNeedsBaseUrl() {
         return Boolean(providerDefinition(this._aiSettings.provider).configurableBaseUrl);
     }
@@ -718,6 +725,7 @@ class LoginModal extends LitElement {
         if (this._testStatus === 'ready') return 'Connected';
         if (this._testStatus === 'missing') return 'API key missing';
         if (this._testStatus === 'failed') return 'Connection failed';
+        if (this._keyless()) return 'Ready, no key needed';
         return this._aiSettings.apiKey ? 'Available this tab' : 'Not configured';
     }
 
@@ -828,7 +836,7 @@ class LoginModal extends LitElement {
         const modelOptions = selectedModel && !models.some(model => model.id === selectedModel)
             ? [{ id: selectedModel, label: selectedModel }, ...models]
             : models;
-        const canRefreshModels = Boolean(this._aiSettings.apiKey.trim())
+        const canRefreshModels = aiSettingsReady(this._aiSettings)
             && (this._aiSettings.provider !== 'custom' || Boolean(this._aiSettings.baseUrl.trim()));
 
         return html`
@@ -883,7 +891,9 @@ class LoginModal extends LitElement {
                     </div>
                 </div>
 
-                <label>
+                ${this._keyless() ? html`
+                    <span class="helper">Elera's free model works without a key, with a fair-use limit per person. To use another model, choose a provider above and paste your own key, or choose Custom OpenAI-compatible for your own endpoint.</span>
+                ` : html`<label>
                     API key
                     <input
                         type="password"
@@ -894,7 +904,7 @@ class LoginModal extends LitElement {
                         @change=${() => this._scheduleModelRefresh()}
                     />
                     <span class="helper">Kept in session storage for this tab only. It is sent directly to the selected provider.</span>
-                </label>
+                </label>`}
 
                 ${this._providerNeedsBaseUrl() ? html`
                     <label>
@@ -914,7 +924,7 @@ class LoginModal extends LitElement {
                         ${faIcon(this._testStatus === 'ready' ? 'circleCheck' : this._testStatus === 'missing' ? 'circleXmark' : 'shield')}
                         ${this._statusLabel()}
                     </span>
-                    <span title=${this._testMessage}>${this._testMessage || 'BYOK configuration'}</span>
+                    <span title=${this._testMessage}>${this._testMessage || (this._keyless() ? 'Free built-in model' : 'Your own key or model')}</span>
                 </div>
 
                 <div class="actions">

@@ -753,7 +753,7 @@ class AiAssistant extends LitElement {
         <div class="panel-header">
           <span class="icon">${faIcon('wand')}</span>
           <span class="title">Elera AI</span>
-          <span class="badge">${providerDefinition(this._settings.provider).label}</span>
+          <span class="badge">${providerDefinition(this._settings.provider).shortLabel || providerDefinition(this._settings.provider).label}</span>
           <div class="header-actions">
             <button class="close-btn" @click=${this._newConversation} ?disabled=${this._running} title="New conversation">${faIcon('rotateLeft')}</button>
             <button class="close-btn" @click=${this._openSettings} title="AI settings">${faIcon('gear')}</button>

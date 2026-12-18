@@ -35,7 +35,7 @@ The site is static: `npm run build` output is served by Cloudflare (`wrangler.js
 
 The legacy schema-v2 engine (`src/store.js`, `src/services/*` and related core modules) and its tests were removed on 2026-10-11; the last commit containing it is `a59b779`. Rules proven only there are tracked as `GAP-11` in `docs/ENGINE_CONTRACT.md`; port them into `src/physical/`. `REBUILD_SPEC.md` describes that deleted engine; read it as history, not as a guide to the current code.
 
-Named projects live in IndexedDB on the device. Optional Google sign-in and cloud sync go through Supabase and stay off until `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` are set (see `docs/CLOUD_SYNC_SETUP.md`). AI calls go straight from the browser to the provider.
+Named projects live in IndexedDB on the device. Optional Google sign-in and cloud sync go through Supabase and stay off until `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` are set (see `docs/CLOUD_SYNC_SETUP.md`). AI calls with the student's own key go straight from the browser to the provider; the default free model goes through the site's Worker (`worker/index.js`, see `docs/FREE_AI_MODEL.md`).
 
 ## Where the truth lives
 

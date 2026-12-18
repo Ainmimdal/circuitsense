@@ -1,6 +1,6 @@
 import { getComponentDef } from '../component-library.js';
 import { validatePhysicalProject } from '../physical/validation.js';
-import { MAX_AI_TOOL_ROUNDS, normalizeAiSettings } from './config.js';
+import { MAX_AI_TOOL_ROUNDS, aiSettingsReady, normalizeAiSettings } from './config.js';
 import { requestChatCompletion } from './providers.js';
 import { createEleraToolRegistry, toolDefinitions } from './tools.js';
 
@@ -360,7 +360,7 @@ export class EleraAiAgent {
         const userText = String(prompt || '').trim();
         if (!userText) throw new AiAgentError('Enter a circuit request first.', 'EMPTY_PROMPT');
         if (this.running) throw new AiAgentError('Elera AI is already working.', 'AGENT_BUSY');
-        if (!this.settings.apiKey) throw new AiAgentError('Add an API key in AI settings first.', 'MISSING_API_KEY');
+        if (!aiSettingsReady(this.settings)) throw new AiAgentError('Add an API key in AI settings first.', 'MISSING_API_KEY');
         this.running = true;
         this.catalogQueriesThisRun = new Set();
         this.runUsage = emptyUsage();

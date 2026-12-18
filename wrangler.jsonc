@@ -1,12 +1,23 @@
-// Cloudflare deploy for Elera: a static Vite site served from ./dist.
+// Cloudflare deploy for Elera: the static Vite site from ./dist, plus a small Worker
+// (worker/index.js) that relays the AI assistant's free model to Groq.
 // Build with `npm run build`, then `npx wrangler deploy`.
+// The Groq key is a secret, never in this file: `npx wrangler secret put GROQ_API_KEY`
+// (or Worker > Settings > Variables and Secrets in the Cloudflare dashboard).
 {
   "name": "circuitsense",
+  "main": "worker/index.js",
   "compatibility_date": "2026-10-01",
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // The AI relay must answer /api/* even though the site falls back to index.html.
+    "run_worker_first": ["/api/*"]
   },
+  // Free model: at most 30 requests a minute per visitor address (per Cloudflare location).
+  "ratelimits": [
+    { "name": "AI_RATE_LIMIT", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } }
+  ],
   // Lets `npx wrangler preview` (Cloudflare's PR preview deploys) run.
   "previews": {}
 }
