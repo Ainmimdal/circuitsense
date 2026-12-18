@@ -74,7 +74,8 @@ These AI-facing stages are intentionally separate from the normal editor's user-
 
 ## Action modes
 
-- **Explain before acting** and **Ask before modifying circuit** show Apply/Reject controls for every mutation.
+- **Explain before acting** and **Ask before modifying circuit** show Apply/Reject controls on the first change of a request; one Apply covers the rest of that request, and `clear_circuit` always asks again.
+- A Reject ends the whole request: the agent answers any other tool calls in that reply as not run, asks the model nothing more, and shows a fixed message (`REJECTED_REQUEST_TEXT`). The model therefore cannot make a rejected change another way, such as deleting parts after a rejected clear.
 - **Suggest only** reports proposed mutations to the model without executing them.
 - **Auto-apply safe fixes** executes ordinary mutations immediately. `clear_circuit` still requires confirmation.
 

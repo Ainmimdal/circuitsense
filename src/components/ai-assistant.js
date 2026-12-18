@@ -1016,7 +1016,7 @@ class AiAssistant extends LitElement {
                 <button class="approve" @click=${() => this._resolveApproval(m.callId, true)}>Apply changes</button>
                 <button @click=${() => this._resolveApproval(m.callId, false)}>Reject</button>
               </div>
-              <div class="approval-hint">Applies this step and the rest of this request.</div>
+              <div class="approval-hint">Apply runs this step and the rest of this request. Reject stops the request.</div>
             ` : ''}
             <div class="toolcall-body">${this._renderToolCallBody(m.args)}</div>
             ${m.result ? html`<div class="tool-result">${JSON.stringify(m.result, null, 2)}</div>` : ''}
