@@ -461,6 +461,22 @@ class CircuitCanvas extends LitElement {
             .canvas-hints { right: 10px; bottom: 46px; }
             .pin-readout { left: 10px; top: 58px; max-width: calc(100% - 150px); }
         }
+
+        @media (max-width: 650px) {
+            /* Too narrow to sit between the library button and the zoom controls:
+               drop the status below them and let long messages wrap. */
+            .mode-pill {
+                top: 58px;
+                left: 10px;
+                right: 10px;
+                transform: none;
+                max-width: none;
+                justify-content: center;
+                line-height: 1.35;
+            }
+            .mode-pill span { white-space: normal; overflow: visible; }
+            .pin-readout { top: 104px; max-width: calc(100% - 20px); }
+        }
     `;
 
     constructor() {

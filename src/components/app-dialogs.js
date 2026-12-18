@@ -32,7 +32,7 @@ class AppDialogs extends LitElement {
         }
         .toast::before { content: ''; align-self: stretch; background: var(--tone); }
         .toast > svg { color: var(--tone); }
-        .toast p { margin: 0; padding: 10px 0; }
+        .toast p { margin: 0; padding: 10px 0; min-width: 0; overflow-wrap: anywhere; }
         .toast.info { --tone: var(--accent-breadboards); }
         .toast.success { --tone: var(--accent-sensors); }
         .toast.warning { --tone: var(--accent); }
@@ -57,7 +57,7 @@ class AppDialogs extends LitElement {
         .body > svg { width: 20px; height: 20px; color: var(--accent); }
         .body.danger > svg { color: var(--accent-ics); }
         h2 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
-        .body p { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.55; }
+        .body p { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
         .actions {
             display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px;
             border-top: 1px solid var(--panel-border); background: color-mix(in srgb, var(--ink) 40%, var(--panel));
