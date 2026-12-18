@@ -66,8 +66,9 @@ class ValidationBar extends LitElement {
       backdrop-filter: blur(8px);
     }
 
-    .summary:hover {
+    .summary:hover, .summary:focus-visible {
       background: var(--primary);
+      outline: none;
     }
 
     .count {
@@ -151,6 +152,8 @@ class ValidationBar extends LitElement {
       color: var(--text);
       line-height: 1.5;
       flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
 
     .issue-component {
@@ -273,7 +276,9 @@ class ValidationBar extends LitElement {
         </div>
       ` : ''}
 
-      <div class="summary" @click=${this._toggle}>
+      <div class="summary" @click=${this._toggle} role="button" tabindex="0"
+        aria-expanded=${hasIssues && !this._collapsed ? 'true' : 'false'} title=${hasIssues ? 'Show or hide circuit checks' : 'Circuit checks'}
+        @keydown=${event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this._toggle(); } }}>
         ${errors.length > 0 ? html`
           <span class="count error">${faIcon('circleXmark')} ${errors.length} error${errors.length > 1 ? 's' : ''}</span>
         ` : ''}
@@ -281,7 +286,7 @@ class ValidationBar extends LitElement {
           <span class="count warning">${faIcon('triangleExclamation')} ${warnings.length} warning${warnings.length > 1 ? 's' : ''}</span>
         ` : ''}
         ${info.length > 0 ? html`
-          <span class="count info">${faIcon('circleInfo')} ${info.length} info</span>
+          <span class="count info">${faIcon('circleInfo')} ${info.length} note${info.length > 1 ? 's' : ''}</span>
         ` : ''}
         ${all.length === 0 ? html`
           <span class="count ok">${faIcon('circleCheck')} No issues</span>

@@ -63,6 +63,7 @@ const ICONS = Object.freeze({
     clock: svg`<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`,
     play: svg`<path d="M7 4v16l13-8z"/>`,
     listCheck: svg`<path d="m3 6 2 2 3-3M3 13l2 2 3-3M11 6h10M11 13h10M11 20h10M4 20h3"/>`,
+    ellipsis: svg`<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>`,
 });
 
 export function faIcon(name, className = '') {

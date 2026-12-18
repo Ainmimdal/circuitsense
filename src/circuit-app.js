@@ -221,7 +221,6 @@ class CircuitApp extends LitElement {
         .logo span { display: none; }
         .logo-mark { width: 25px; height: 25px; }
         .toolbar { flex: 0 1 auto; }
-        .tool-cluster.history .toolbar-btn:not(.icon-only) { display: none; }
         .account-cluster .projects-btn { display: none; }
         .canvas-wrapper.ai-open, .canvas-wrapper.guide-open { margin-right: 0; }
         .sidebar-shell {
@@ -234,6 +233,8 @@ class CircuitApp extends LitElement {
           box-shadow: 18px 0 40px color-mix(in srgb, var(--ink) 72%, transparent);
         }
         .sidebar-shell.open { transform: translateX(0); }
+        /* The lesson guide covers the whole canvas on a phone; keep the library button from sitting on its title. */
+        .main.guide-open .library-rail { z-index: 50; }
         .sidebar-scrim {
           display: block;
           position: absolute;
@@ -269,7 +270,23 @@ class CircuitApp extends LitElement {
       }
 
       @media (max-width: 650px) {
+        .header { gap: 6px; padding: 0 6px; }
+        .spacer { min-width: 0; }
+        .toolbar { gap: 4px; }
+        .toolbar > *, .header > * { flex-shrink: 0; }
+        .tool-cluster.history .toolbar-btn:not(.icon-only) { display: none; }
         .action-overflow { display: block; }
+        .code-btn { display: none; }
+        .mode-overflow summary, .action-overflow summary { width: 34px; padding: 0; justify-content: center; }
+        .summary-label { display: none; }
+        .mode-popover { position: fixed; top: 52px; right: 8px; }
+        .mode-overflow .mode-popover { left: 8px; right: auto; }
+        .account-cluster { padding-left: 6px; }
+      }
+
+      @media (max-width: 380px) {
+        .toolbar-btn.learn { width: 34px; padding: 0; }
+        .toolbar-btn.learn .btn-label { display: none; }
       }
     `;
 
@@ -763,11 +780,11 @@ class CircuitApp extends LitElement {
           </div>
           <div class="mode-group" aria-label="Persistent editor modes">${this._renderModeControls()}</div>
           <details class="mode-overflow">
-            <summary>${faIcon('gear')} Modes</summary>
+            <summary title="How wires you draw by hand are shaped" aria-label="Wire drawing mode">${faIcon('ortho')}<span class="summary-label">Wire mode</span></summary>
             <div class="mode-popover">${this._renderModeControls()}</div>
           </details>
           <details class="action-overflow">
-            <summary>${faIcon('gear')} More</summary>
+            <summary title="More actions" aria-label="More actions">${faIcon('ellipsis')}<span class="summary-label">More</span></summary>
             <div class="mode-popover action-popover">
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._openLessons)}>${faIcon('graduation')} Learn</button>
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._toggleCode)}>${faIcon('play')} Code and simulate</button>
@@ -790,10 +807,10 @@ class CircuitApp extends LitElement {
           </div>
         </nav>
         <div class="spacer"></div>
-        <button class="toolbar-btn btn-action ${this._codeOpen ? 'ai-active' : ''}" @click=${this._toggleCode} aria-pressed=${this._codeOpen}
+        <button class="toolbar-btn btn-action code-btn ${this._codeOpen ? 'ai-active' : ''}" @click=${this._toggleCode} aria-pressed=${this._codeOpen}
           title="Write Arduino code and run it on your circuit"><span class="icon">${faIcon('play')}</span>Code</button>
         <button class="toolbar-btn learn ${this._lessonsOpen || this._guideSession ? 'active' : ''}" @click=${this._openLessons}
-          title="Lessons and guided builds"><span class="icon">${faIcon('graduation')}</span>Learn</button>
+          title="Lessons and guided builds" aria-label="Learn"><span class="icon">${faIcon('graduation')}</span><span class="btn-label">Learn</span></button>
         <div class="account-cluster" aria-label="Account controls">
           <button class="toolbar-btn btn-action projects-btn" @click=${this._openProjects} title="Projects"><span class="icon">${faIcon('folder')}</span>Projects</button>
           <button class="toolbar-btn btn-action icon-only" @click=${this._openPreferences} title="Preferences" aria-label="Preferences"><span class="icon">${faIcon('gear')}</span></button>
@@ -806,7 +823,7 @@ class CircuitApp extends LitElement {
           </button>
         </div>
       </header>
-      <main class="main">
+      <main class="main ${this._guideSession ? 'guide-open' : ''}">
         <button class="library-rail" @click=${this._toggleLibrary} title="Open component library" aria-label="Open component library">${faIcon('plug')}</button>
         <button class="sidebar-scrim ${this._libraryOpen ? 'open' : ''}" @click=${this._closeLibrary} aria-label="Close component library"></button>
         <div class="sidebar-shell ${this._libraryOpen ? 'open' : ''}">
