@@ -400,6 +400,10 @@ class AiAssistant extends LitElement {
       padding: 1px 5px; border-radius: 4px; background: #27272a; color: #e4e4e7;
       font: 11px var(--font-tech, '0xProto', monospace);
     }
+    .msg-bot.md .table-wrap { margin: 0 0 8px; overflow-x: auto; }
+    .msg-bot.md table { border-collapse: collapse; font-size: 11.5px; min-width: 100%; }
+    .msg-bot.md th, .msg-bot.md td { padding: 4px 6px; border: 1px solid #27272a; text-align: left; vertical-align: top; }
+    .msg-bot.md th { background: #18181b; color: #fafafa; }
     .code-header .spacer { flex: 1; }
     .code-header button, .sketch-card button {
       height: 24px; padding: 0 8px; display: inline-flex; align-items: center; gap: 5px;
@@ -847,6 +851,13 @@ class AiAssistant extends LitElement {
     _renderMarkdown(text) {
         return parseMarkdownBlocks(text).map(block => {
             if (block.type === 'heading') return html`<h4>${this._renderInline(block.text)}</h4>`;
+            if (block.type === 'table') {
+                const [head, ...rows] = block.rows;
+                return html`<div class="table-wrap"><table>
+                    <thead><tr>${head.map(cell => html`<th>${this._renderInline(cell)}</th>`)}</tr></thead>
+                    <tbody>${rows.map(row => html`<tr>${row.map(cell => html`<td>${this._renderInline(cell)}</td>`)}</tr>`)}</tbody>
+                </table></div>`;
+            }
             if (block.type === 'list') {
                 const items = block.items.map(item => html`<li>${this._renderInline(item)}</li>`);
                 return block.ordered ? html`<ol>${items}</ol>` : html`<ul>${items}</ul>`;

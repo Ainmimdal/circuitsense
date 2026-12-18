@@ -55,12 +55,17 @@ export function parseInline(text) {
 
 /**
  * Turns a plain-text part of a reply into blocks: headings, paragraphs and bullet or numbered lists.
- * @returns {Array<{type: 'heading'|'paragraph'|'list', text?: string, ordered?: boolean, items?: string[]}>}
+ * @returns {Array<{type: 'heading'|'paragraph'|'list'|'table', text?: string, ordered?: boolean, items?: string[], rows?: string[][]}>}
  */
 export function parseMarkdownBlocks(text) {
     const blocks = [];
     let paragraph = [];
     let list = null;
+    let table = null;
+    const flushTable = () => {
+        if (table?.rows.length) blocks.push(table);
+        table = null;
+    };
     const flushParagraph = () => {
         if (paragraph.length) blocks.push({ type: 'paragraph', text: paragraph.join(' ') });
         paragraph = [];
@@ -74,6 +79,17 @@ export function parseMarkdownBlocks(text) {
         const heading = /^#{1,6}\s+(.*)$/.exec(line);
         const bullet = /^[-*•]\s+(.*)$/.exec(line);
         const numbered = /^\d+[.)]\s+(.*)$/.exec(line);
+        if (/^\|.*\|$/.test(line)) {
+            flushParagraph();
+            flushList();
+            const cells = line.slice(1, -1).split('|').map(cell => cell.trim());
+            // The |---|---| line under the header only separates it.
+            if (cells.every(cell => /^:?-{2,}:?$/.test(cell))) continue;
+            table ||= { type: 'table', rows: [] };
+            table.rows.push(cells);
+            continue;
+        }
+        flushTable();
         if (!line) {
             flushParagraph();
             flushList();
@@ -96,6 +112,7 @@ export function parseMarkdownBlocks(text) {
     }
     flushParagraph();
     flushList();
+    flushTable();
     return blocks;
 }
 
