@@ -8,27 +8,46 @@ Elera's AI assistant works out of the box: **Free built-in model (no key needed)
 |---|---|
 | `free` provider, default settings, migration of older settings | `src/ai/config.js` |
 | Keyless requests (no `Authorization` header, `reasoning_effort` from the Reasoning preference) | `src/ai/providers.js` |
-| Relay to Groq | `worker/index.js`, deployed with the site (`wrangler.jsonc`) |
+| Relay to Gemini, then Groq | `worker/index.js`, deployed with the site (`wrangler.jsonc`) |
 
 The browser posts an ordinary chat-completion request to `/api/ai/chat/completions` on the site itself. The Worker:
 
 - accepts it only from the site's own origin;
-- limits each visitor address to 30 requests a minute (the `AI_RATE_LIMIT` binding, counted per Cloudflare location);
-- forwards only the chat-completion fields it knows (each message keeps only `role`, `content`, `name`, `tool_calls` and `tool_call_id`, because Groq rejects any other property), caps the answer at 4,096 tokens and allows only its own models;
-- adds the Groq key from the `GROQ_API_KEY` secret, which never reaches the browser;
-- tries the next model when Groq rate-limits or cannot serve one.
+- limits each visitor address to 60 requests a minute (the `AI_RATE_LIMIT` binding, counted per Cloudflare location). One circuit build takes several requests, and testers on one Wi-Fi share an address;
+- forwards only the chat-completion fields it knows (each message keeps only `role`, `content`, `name`, `tool_calls` and `tool_call_id`, because Groq rejects any other property), caps the answer at 8,192 tokens and allows only its own models;
+- adds the provider key from a secret (`GEMINI_API_KEY`, `GROQ_API_KEY`), which never reaches the browser;
+- tries the next model when one is rate-limited, says the request is too large for its quota (Groq's 413), or cannot serve it. Any Gemini error moves on too, so a missing or wrong Gemini key falls back to Groq. The model that answered is in the `X-Elera-Model` response header.
 
-Models, in order: `qwen/qwen3.8-27b` (the default; a Groq preview model, asked to hide its thinking with `reasoning_format: hidden`), `openai/gpt-oss-120b` (Groq production model, reliable tool calls), `openai/gpt-oss-20b`. Change `FREE_AI_MODELS` in `worker/index.js` and the `free` entry in `src/ai/config.js` together. Groq retires models often; check https://console.groq.com/docs/models.
+Models, in order:
+
+1. `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-2.5-flash-lite`: Google's cheapest models, called through Gemini's OpenAI-compatible endpoint. Each has its own free quota (reported around 15 requests and 250,000 input tokens a minute, a few hundred requests a day; Google shows the real numbers per project in AI Studio), so a rate limit on one moves to the next. The Worker asks for `reasoning_effort: low` (Flash-Lite's minimal default can end a multi-step build early), leaves Gemini 3 at its default temperature, removes JSON Schema keywords Gemini does not need, and adds Google's documented placeholder thought signature to earlier tool calls that have none (calls answered by Groq).
+2. `openai/gpt-oss-120b`, `qwen/qwen3.8-27b` (asked to hide its thinking with `reasoning_format: hidden`), `openai/gpt-oss-20b` on Groq. Groq's free tier allows only about 7,000 input tokens a minute per key, shared by every student, so it is the fallback. Signatures are stripped before a request goes to Groq.
+
+Change `GEMINI_MODELS`/`GROQ_MODELS` in `worker/index.js` and the `free` entry in `src/ai/config.js` together. Both providers retire models often: https://ai.google.dev/gemini-api/docs/models and https://console.groq.com/docs/models.
 
 `GET /api/ai/models` lists them, so the model picker's Refresh button works for the free provider.
 
+## Keeping requests small
+
+Free quotas count tokens a minute, and every request re-sends the conversation, so the agent (`src/ai/agent.js`, `src/ai/context.js`) sends:
+
+- the circuit as a pin map (`uno = Arduino Uno`, then one line per group of joined pins such as `led1.A, r1.2`) instead of the project JSON with placements and hole ids, plus at most 15 validation findings;
+- only the newest project snapshot, and the last four user turns (older turns become a short summary);
+- only the tools a request needs: a code-only request ("explain my code", "fix the compile error") gets `read_sketch`, `write_sketch`, `inspect_circuit` and nothing that builds circuits (`requestIntent`);
+- tool results cut at 6,000 characters.
+
+## Code goes to the Code tab
+
+`write_sketch` puts a whole sketch straight into the Code tab (`store.setSketch`, which fires `sketch-change` so an open editor updates). It needs no approval: the chat shows a card with **Open in Code** and **Undo** (Undo puts back the code from before). Other code in a reply is shown highlighted with **Copy** and **Insert** (a whole sketch replaces the code, a snippet goes in at the cursor; Ctrl+Z undoes either). The Code tab's **Explain** and **Fix with AI** buttons send their request, with the compiler errors, to the same chat through the `elera-ai-ask` window event.
+
 ## Setting it up
 
-1. Create a free key at https://console.groq.com/keys.
-2. Cloudflare dashboard > Workers & Pages > `circuitsense` > Settings > Variables and Secrets > Add, type **Secret**, name `GROQ_API_KEY`. Or run `npx wrangler secret put GROQ_API_KEY`.
+1. Gemini (the default): create a free key at https://aistudio.google.com/apikey. No billing is needed for the free tier.
+2. Cloudflare dashboard > Workers & Pages > `circuitsense` > Settings > Variables and Secrets > Add, type **Secret**, name `GEMINI_API_KEY`. Or run `npx wrangler secret put GEMINI_API_KEY`.
+3. Groq (the fallback): a free key from https://console.groq.com/keys as the secret `GROQ_API_KEY`.
 
-Without the secret the relay answers 503 and the assistant tells the student to add their own key.
+With neither secret the relay answers 503 and the assistant tells the student to add their own key. With only one, the Worker uses that provider's models.
 
-Settings saved before the free model existed are moved to it on load, unless the tab already holds a key for the saved provider.
+Settings saved before the free model existed are moved to it on load, unless the tab already holds a key for the saved provider. Free-model settings saved before Gemini (settings version 2) move to the Gemini default.
 
 For `npm run dev`, set `VITE_FREE_AI_URL` to a deployed site's `/api/ai` (for example `https://circuitsense.imad-addin.workers.dev/api/ai`) or run `npx wrangler dev` after a build.

@@ -7,8 +7,10 @@ import { boardProfile, pinNumberHint, SIMULATED_BOARDS } from '../simulation/sim
 import { createCircuitSimulation } from '../simulation/circuit-io.js';
 import { compileServerUrl, compileSketch, starterSketch } from '../simulation/compile.js';
 import { writeSketch } from '../simulation/sketch-writer.js';
+import { isWholeSketch } from '../ai/message-format.js';
 import { faIcon } from '../utils/fa-icons.js';
 import { confirmDialog } from './app-dialogs.js';
+import { logActivity } from '../persistence/activity-log.js';
 
 // The code dock under the canvas: an editor for the Arduino sketch, Run and
 // Stop, mistakes explained in plain language, the Serial Monitor and controls
@@ -32,7 +34,7 @@ class CodePanel extends LitElement {
 
     static styles = css`
         :host {
-            display: flex; flex-direction: column; min-height: 0;
+            display: flex; flex-direction: column; min-height: 0; container-type: inline-size;
             color: var(--text); background: var(--panel); border-top: 1px solid var(--panel-border);
             font-family: var(--font-ui, 'Public Sans', sans-serif);
         }
@@ -45,7 +47,7 @@ class CodePanel extends LitElement {
         button {
             height: 30px; padding: 0 11px; display: inline-flex; align-items: center; gap: 6px;
             border: 1px solid var(--panel-border); border-radius: 4px; color: var(--text); background: transparent;
-            font: 600 11.5px var(--font-ui, 'Public Sans', sans-serif); cursor: pointer;
+            font: 600 11.5px var(--font-ui, 'Public Sans', sans-serif); white-space: nowrap; flex-shrink: 0; cursor: pointer;
         }
         button:hover:not([disabled]) { background: var(--primary); }
         button[disabled] { opacity: .5; cursor: default; }
@@ -63,6 +65,7 @@ class CodePanel extends LitElement {
         .hint { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
         .notice { margin: 0; padding: 9px 10px; border: 1px solid var(--accent); border-radius: 4px; font-size: 12px; line-height: 1.5; }
 
+        .ai-fix { margin-bottom: 8px; color: var(--ink); background: var(--accent); border-color: var(--accent); }
         .problems { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
         .problems li { padding: 9px 10px; border: 1px solid var(--accent-ics); border-radius: 4px; font-size: 12px; line-height: 1.5; }
         .problems button { height: 22px; padding: 0 7px; margin-bottom: 5px; color: var(--accent-ics); border-color: var(--accent-ics); }
@@ -83,10 +86,18 @@ class CodePanel extends LitElement {
         }
         .serial pre:empty::before { content: 'Text from Serial.println appears here.'; color: var(--text-muted); font-family: var(--font-ui, sans-serif); }
 
-        @media (max-width: 900px) {
+        @container (max-width: 700px) {
             .body { grid-template-columns: 1fr; grid-template-rows: minmax(120px, 1fr) auto; overflow: auto; }
             .side { border-left: 0; border-top: 1px solid var(--panel-border); max-height: 40vh; }
             header .name { display: none; }
+        }
+        /* In a narrow panel (a phone, or beside the lesson guide) the header keeps every button on one line by shortening labels. */
+        @container (max-width: 560px) {
+            header { gap: 5px; padding: 7px 8px; }
+            header button { padding: 0 8px; }
+            header.busy strong { display: none; }
+            .long { display: none; }
+            header .state { margin-left: 0; white-space: nowrap; }
         }
     `;
 
@@ -105,6 +116,9 @@ class CodePanel extends LitElement {
             this._syncFromProject();
             if (this._status === 'running') this._rewire();
         };
+        // Code written outside the editor (the AI, its Undo button) shows up here at once.
+        this._sketchHandler = () => this._syncFromProject();
+        this._editorReady = new Promise(resolve => { this._resolveEditorReady = resolve; });
         this._inputHandler = event => {
             const { componentId, value, toggle } = event.detail || {};
             this._setValue(componentId, toggle ? (this._values[componentId] ? 0 : 1) : value);
@@ -114,6 +128,7 @@ class CodePanel extends LitElement {
     connectedCallback() {
         super.connectedCallback();
         this.store.addEventListener('change', this._storeHandler);
+        this.store.addEventListener('sketch-change', this._sketchHandler);
         // A free compile server sleeps when idle; start waking it before Run is pressed.
         if (compileServerUrl()) fetch(`${compileServerUrl()}/health`).catch(() => {});
         window.addEventListener('elera-simulation-input', this._inputHandler);
@@ -123,6 +138,7 @@ class CodePanel extends LitElement {
         super.disconnectedCallback();
         this._stop();
         this.store.removeEventListener('change', this._storeHandler);
+        this.store.removeEventListener('sketch-change', this._sketchHandler);
         window.removeEventListener('elera-simulation-input', this._inputHandler);
         this._view?.destroy();
         this._audio?.close();
@@ -169,10 +185,11 @@ class CodePanel extends LitElement {
             doc: this._projectSketch(),
             root: this.shadowRoot,
             parent: this.shadowRoot.querySelector('.editor'),
-            extensions: [basicSetup, cpp(), theme, syntaxHighlighting(colours), EditorView.updateListener.of(update => {
+            extensions: [basicSetup, cpp(), theme, EditorView.lineWrapping, syntaxHighlighting(colours), EditorView.updateListener.of(update => {
                 if (update.docChanged) this._saveSketch();
             })],
         });
+        this._resolveEditorReady();
     }
 
     updated(changed) {
@@ -200,8 +217,10 @@ class CodePanel extends LitElement {
         this._stop();
         this._problems = [];
         this._notice = '';
+        logActivity('run_pressed');
         const circuit = createCircuitSimulation(this.store.project);
         if (circuit.error) {
+            logActivity('run_failed', { stage: 'circuit', message: circuit.error });
             this._notice = circuit.error;
             return;
         }
@@ -214,6 +233,7 @@ class CodePanel extends LitElement {
             this._status = 'idle';
             this._problems = result.problems || [];
             this._notice = result.unavailable || '';
+            logActivity('run_failed', { stage: 'compile', problems: this._problems.length, first: this._problems[0]?.message || this._problems[0]?.text || null, unavailable: result.unavailable || null });
             return;
         }
         this._serialBuffer = '';
@@ -225,6 +245,7 @@ class CodePanel extends LitElement {
             if (this._status !== 'building') return;
             this._runner = runner;
         } catch (error) {
+            logActivity('run_failed', { stage: 'start', message: error.message });
             this._status = 'idle';
             this._notice = error.message;
             return;
@@ -233,6 +254,7 @@ class CodePanel extends LitElement {
         this._inputs = circuit.inputs;
         this._values = Object.fromEntries(circuit.inputs.map(input => [input.id, this._values[input.id] ?? input.value]));
         this._status = 'running';
+        logActivity('run_started', { board: circuit.compileBoard || null });
         // The code runs as written; this only warns about a pin mix-up beginners make on some boards.
         this._notice = pinNumberHint(circuit.profile, this._code) || '';
         let last = performance.now();
@@ -256,6 +278,7 @@ class CodePanel extends LitElement {
         cancelAnimationFrame(this._frame);
         this._playTone(null);
         const wasRunning = this._status === 'running';
+        if (wasRunning) logActivity('run_stopped');
         this._status = 'idle';
         this._runner = null;
         if (wasRunning) window.dispatchEvent(new CustomEvent('elera-simulation-state', { detail: null }));
@@ -328,6 +351,41 @@ class CodePanel extends LitElement {
         this._syncFromProject();
     }
 
+    /**
+     * Code from the AI chat: a whole sketch replaces the code, a snippet goes in at the cursor.
+     * Either way it is one editor change, so Ctrl+Z takes it back.
+     */
+    async insertCode(code) {
+        await this._editorReady;
+        if (!this._view || !code) return;
+        const text = String(code).replace(/\r\n/g, '\n');
+        const whole = isWholeSketch(text);
+        if (whole) {
+            this._view.dispatch({ changes: { from: 0, to: this._view.state.doc.length, insert: `${text.trim()}\n` } });
+        } else {
+            const { from, to } = this._view.state.selection.main;
+            const insert = text.endsWith('\n') ? text : `${text}\n`;
+            this._view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true });
+        }
+        this._notice = whole ? 'The sketch from the AI chat replaced your code. Press Ctrl+Z to undo.' : '';
+        this._view.focus();
+    }
+
+    // The Code tab's AI buttons: the chat panel opens and the same assistant answers.
+    _askAi(prompt, display) {
+        window.dispatchEvent(new CustomEvent('elera-ai-ask', { detail: { prompt, display, intent: 'code' } }));
+    }
+
+    _fixWithAi() {
+        const problems = this._problems.map(problem => `- ${problem.line ? `Line ${problem.line}: ` : ''}${problem.detail || problem.message}`).join('\n');
+        this._askAi(`My sketch does not compile. Fix it with write_sketch and tell me in one or two sentences what was wrong.\nCompiler errors:\n${problems}`,
+            `Fix my code: ${this._problems.length === 1 ? 'one compile error' : `${this._problems.length} compile errors`}`);
+    }
+
+    _explainWithAi() {
+        this._askAi('Explain the sketch in the Code tab for a beginner: what it does, then each section in a short list. Do not change the code.', 'Explain my code');
+    }
+
     _goToLine(lineNumber) {
         if (!this._view || !lineNumber) return;
         const line = this._view.state.doc.line(Math.min(lineNumber, this._view.state.doc.lines));
@@ -366,14 +424,15 @@ class CodePanel extends LitElement {
         const running = this._status === 'running';
         const building = this._status === 'building';
         return html`
-            <header>
+            <header class=${running || building ? 'busy' : ''}>
                 <strong>Code</strong>
                 <span class="name">${this.lesson ? `${this.lesson.id}.ino` : 'sketch.ino'}</span>
-                ${running ? html`<span class="state" role="status"><i></i>Running on the Arduino</span>` : ''}
-                ${building ? html`<span class="state" role="status">Building your code…</span>` : ''}
+                ${running ? html`<span class="state" role="status"><i></i><span>Running<span class="long"> on the Arduino</span></span></span>` : ''}
+                ${building ? html`<span class="state" role="status">Building<span class="long">&nbsp;your code</span>…</span>` : ''}
                 <span class="spacer"></span>
-                <button @click=${this._writeFromCircuit} title="Write code that matches the parts and wires on the canvas">${faIcon('wand')} Write code for my circuit</button>
-                <button @click=${this._restoreStarter} title="Replace the code with the starter code">${faIcon('rotateLeft')} Starter code</button>
+                <button @click=${this._writeFromCircuit} title="Write code that matches the parts and wires on the canvas">${faIcon('wand')} <span>Write code<span class="long"> for my circuit</span></span></button>
+                <button @click=${this._explainWithAi} title="Ask Elera AI to explain this code">${faIcon('wand')} <span>Explain</span></button>
+                <button @click=${this._restoreStarter} title="Replace the code with the starter code">${faIcon('rotateLeft')} <span>Starter<span class="long"> code</span></span></button>
                 ${running
                     ? html`<button @click=${this._stop}><span class="stop-mark"></span> Stop</button>`
                     : html`<button class="run" ?disabled=${building} @click=${this._run}>${faIcon('play')} Run</button>`}
@@ -386,6 +445,7 @@ class CodePanel extends LitElement {
                     ${this._problems.length ? html`
                         <section>
                             <h3>${this._problems.length === 1 ? 'One thing to fix' : `${this._problems.length} things to fix`}</h3>
+                            <button class="ai-fix" @click=${this._fixWithAi} title="Ask Elera AI to fix the code">${faIcon('wand')} Fix with AI</button>
                             <ul class="problems" role="alert">
                                 ${this._problems.map(problem => html`<li>
                                     ${problem.line ? html`<button @click=${() => this._goToLine(problem.line)}>Line ${problem.line}</button><br />` : ''}

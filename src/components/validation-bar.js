@@ -13,6 +13,7 @@ import { physicalCircuitStore } from '../physical/circuit-store.js';
 import { validatePhysicalProject, PHYSICAL_SEVERITY as SEV } from '../physical/validation.js';
 import { getComponentDef } from '../component-library.js';
 import { faIcon } from '../utils/fa-icons.js';
+import { logActivity } from '../persistence/activity-log.js';
 
 class ValidationBar extends LitElement {
     static properties = {
@@ -225,6 +226,16 @@ class ValidationBar extends LitElement {
             this._collapsed = true;
         }
         this._prevErrorCount = newErrorCount;
+        // The activity log sees each change in what the bar shows (errors appearing or cleared).
+        const { errors, warnings, info } = this._results;
+        const key = [errors, warnings, info].map(list => list.map(issue => issue.message).join('|')).join('#');
+        if (key !== this._loggedKey) {
+            this._loggedKey = key;
+            logActivity('validation', {
+                errors: errors.length, warnings: warnings.length, notes: info.length, clean: !errors.length && !warnings.length && !info.length,
+                messages: [...errors, ...warnings].slice(0, 6).map(issue => issue.message),
+            });
+        }
     }
 
     _toggle() {

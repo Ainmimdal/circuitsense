@@ -454,6 +454,9 @@ class ComponentBuilderModal extends LitElement {
             padding: 1px 4px; border-radius: 3px; background: rgba(0, 0, 0, .72); color: #fff;
             font: 600 10px/1.4 var(--font-ui, sans-serif); white-space: nowrap; pointer-events: none;
         }
+        /* Long names would pile up over the board; the selected pin shows its full name. */
+        .pin-label { max-width: 56px; overflow: hidden; text-overflow: ellipsis; }
+        .pin-marker.selected .pin-label { max-width: none; z-index: 3; }
         .pin-marker { background: #22c55e; box-shadow: 0 0 0 3px rgba(34, 197, 94, .25); }
         .pin-marker.power { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, .25); }
         .pin-marker.ground { background: #111827; box-shadow: 0 0 0 3px rgba(255, 255, 255, .16); }
@@ -493,26 +496,53 @@ class ComponentBuilderModal extends LitElement {
         @keyframes spin { to { transform: rotate(360deg); } }
         @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
         .count { margin-left: 6px; color: var(--text-muted); font-weight: 400; }
+        /* The name gets a whole line so long pin names stay readable; type, X and Y share the next. */
         .pin-row {
-            grid-template-columns: 1fr 1fr 34px;
-            grid-template-areas: "name type remove" "x y remove" "error error error";
+            grid-template-columns: minmax(0, 1fr) 68px 68px;
+            grid-template-areas: "name name remove" "type x y" "error error error";
             padding: 8px; border: 1px solid transparent; border-radius: 4px;
         }
+        .pin-row button { justify-self: end; width: 34px; padding: 0; }
+        .pin-row input[type="number"] { padding-right: 4px; }
         .pin-row.selected { padding: 8px; }
         .file-btn { display: inline-flex; margin: 0; }
         .pin-row.invalid input { border-color: #f87171; }
         .pin-error { grid-area: error; color: #fca5a5; font-size: 11px; }
         .save-hint { margin-right: auto; color: var(--text-muted); font-size: 12px; }
         .step.done { color: var(--text); }
+        .step { display: flex; align-items: center; gap: 6px; line-height: 1.3; }
+        .step svg, .step i { flex: none; }
+        .btn { white-space: nowrap; }
+        .placement-actions { flex-wrap: wrap; }
+        .footer { flex-wrap: wrap; }
+        .save-hint, .error { flex: 1 1 160px; min-width: 0; }
+
+        /* With a long pin list, keep the picture in view while the list scrolls. */
+        @media (min-width: 761px) {
+            .layout > .panel:first-child { position: sticky; top: 0; }
+        }
 
         @media (max-width: 760px) {
             .layout {
                 grid-template-columns: 1fr;
             }
 
-            .steps {
-                grid-template-columns: 1fr;
+            /* Keep the three steps on one line so the form gets the height. */
+            .step { padding: 8px 10px; }
+
+            .header, .footer { padding: 10px 12px; }
+            .body { padding: 12px; }
+            .panel { padding: 12px; }
+            .preview-shell { min-height: 240px; padding: 12px; }
+            .upload-zone { min-height: 180px; }
+        }
+
+        @media (max-width: 480px) {
+            .modal {
+                width: calc(100vw - 16px);
+                max-height: calc(100dvh - 16px);
             }
+            .save-hint, .error { flex-basis: 100%; }
         }
     `;
 

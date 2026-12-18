@@ -1,13 +1,19 @@
 import { createSharedProjects, createSupabaseProjectRemote, getSupabaseClient, isCloudConfigured, toAccountUser } from './cloud.js';
 import { projectLibrary } from './project-library.js';
+import { UAT_STARTER_PROJECTS } from './uat-starter-projects.js';
+
+// UAT mode puts the task starter circuits in every account's Projects list.
+// Set VITE_UAT_MODE=0 to switch it off after testing.
+export const UAT_MODE = (import.meta.env || {}).VITE_UAT_MODE !== '0';
 
 const LEGACY_MOCK_USER_STORAGE_KEY = 'elera_mock_user';
 
 // Signed-in user (Google via Supabase Auth) plus the project library it syncs.
 // Emits 'change' whenever the user or sync status changes.
 export class AccountService extends EventTarget {
-    constructor({ library = projectLibrary, getClient = getSupabaseClient, cloudConfigured = isCloudConfigured() } = {}) {
+    constructor({ library = projectLibrary, getClient = getSupabaseClient, cloudConfigured = isCloudConfigured(), starterProjects = UAT_MODE ? UAT_STARTER_PROJECTS : [] } = {}) {
         super();
+        this.starterProjects = starterProjects;
         this.library = library;
         this.getClient = getClient;
         this.cloudConfigured = cloudConfigured;
@@ -35,13 +41,17 @@ export class AccountService extends EventTarget {
         }
         this.#readAuthErrorFromUrl();
         await this.library.ready();
-        if (!this.cloudConfigured) return;
+        if (!this.cloudConfigured) {
+            await this.#seedStarters();
+            return;
+        }
         try {
             this._client = await this.getClient();
         } catch (error) {
             console.warn('[Elera] Cloud sign-in is unavailable:', error);
             this.authError = 'Cloud sign-in could not load. Your projects are still saved on this device.';
             this.#emit();
+            await this.#seedStarters();
             return;
         }
         if (!this._client) return;
@@ -52,6 +62,8 @@ export class AccountService extends EventTarget {
         });
         const { data } = await this._client.auth.getSession();
         await this.#applySession(data?.session || null);
+        // Guests get the starter circuits too; signed-in users got them after their first sync.
+        if (!this.user) await this.#seedStarters();
         globalThis.addEventListener?.('online', () => this.library.sync());
         globalThis.document?.addEventListener('visibilitychange', () => {
             if (globalThis.document.visibilityState === 'visible') this.library.sync();
@@ -85,6 +97,8 @@ export class AccountService extends EventTarget {
             this.authError = '';
             this.#emit();
             await this.library.setAccount(user.id, createSupabaseProjectRemote(this._client, user.id));
+            // Only after a good sync, so circuits already in the account are not added twice.
+            if (this.library.status.state === 'synced') await this.#seedStarters();
         }
         this.#emit();
     }
@@ -122,6 +136,14 @@ export class AccountService extends EventTarget {
     async openSharedProject(id) {
         await this.init();
         return this._client ? createSharedProjects(this._client).open(id) : null;
+    }
+
+    async #seedStarters() {
+        try {
+            await this.library.seedStarterProjects(this.starterProjects);
+        } catch (error) {
+            console.warn('[Elera] Starter projects could not be added:', error);
+        }
     }
 
     syncNow() {

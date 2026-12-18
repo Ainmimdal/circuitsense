@@ -106,7 +106,7 @@ The electrical checks read the resolved connectivity graph, so a connection thro
 
 ### AI assistant
 
-- Works out of the box with the free built-in model (Groq, relayed by the site's Worker so no key reaches the browser; [FREE_AI_MODEL.md](FREE_AI_MODEL.md)). Students can switch to their own key or model.
+- Works out of the box with the free built-in model (Gemini Flash-Lite with Groq as the fallback, relayed by the site's Worker so no key reaches the browser; [FREE_AI_MODEL.md](FREE_AI_MODEL.md)). Students can switch to their own key or model. Requests send a compact pin map and only the tools a request needs; code requests write straight into the Code tab, and the Code tab has Explain and Fix with AI buttons.
 - Provider-neutral tool-calling agent for the free model, DeepSeek, Gemini, OpenAI, OpenRouter and custom OpenAI-compatible endpoints, operating on the physical store. See [AI_AGENT.md](AI_AGENT.md).
 - Tools cover catalog search, circuit inspection, placement, deletion, pin capability queries, exact-pin connection, Auto Wire, arrangement, routing, validation, undo and clear.
 - Action modes (ask, explain, suggest-only, auto-apply) are enforced in code. Students' own keys stay in `sessionStorage`, and those requests go directly from the browser to the provider.

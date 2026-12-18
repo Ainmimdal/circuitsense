@@ -16,6 +16,8 @@ import './components/onboarding-tour.js';
 import { markTourSeen, shouldAutoShowTour } from './onboarding/tour.js';
 import { buildGoalProject } from './lessons/goal-build.js';
 import { billOfMaterials } from './components/lesson-guide.js';
+import { activityLog, logActivity } from './persistence/activity-log.js';
+import { installActivityHooks } from './persistence/activity-hooks.js';
 import { decodeShareHash, encodeShareHash, MAX_SHARE_LINK_LENGTH, publishedProjectId } from './persistence/share-link.js';
 
 const COMPLETED_LESSONS_KEY = 'elera_completed_lessons';
@@ -182,6 +184,7 @@ class CircuitApp extends LitElement {
       .export-menu summary::-webkit-details-marker { display: none; }
       .export-menu .mode-popover { left: 0; right: auto; width: 210px; }
       .action-popover .toolbar-btn { width: 100%; justify-content: flex-start; font-size: 10px; padding-inline: 14px; }
+      .action-popover .phone-save { display: none; }
 
       .avatar {
         width: 34px;
@@ -286,6 +289,7 @@ class CircuitApp extends LitElement {
         .tool-cluster.history .toolbar-btn:not(.icon-only) { display: none; }
         .action-overflow { display: block; }
         .code-btn { display: none; }
+        .action-popover .phone-save { display: inline-flex; }
         .mode-overflow summary, .action-overflow summary { width: 34px; padding: 0; justify-content: center; }
         .summary-label { display: none; }
         .mode-popover { position: fixed; top: 52px; right: 8px; }
@@ -337,6 +341,9 @@ class CircuitApp extends LitElement {
         this._guideProjectHandler = event => this._startGuide({ target: event.detail.project, name: event.detail.name });
         this._builderComponentId = null;
         this._aiSettingsHandler = () => this._openLogin('keys');
+        // The AI chat's "Open in Code" and "Insert" buttons.
+        this._openCodeHandler = () => { if (!this._codeOpen) this._toggleCode(); };
+        this._codeInsertHandler = event => this._insertCode(event.detail?.code);
         this._settingsHandler = () => {
             this._manualWireMode = physicalCircuitStore.manualWireMode;
             this._manualWireSnap = physicalCircuitStore.manualWireSnap;
@@ -348,8 +355,11 @@ class CircuitApp extends LitElement {
         physicalCircuitStore.addEventListener('settings-change', this._settingsHandler);
         window.addEventListener('elera-open-ai-settings', this._aiSettingsHandler);
         window.addEventListener('elera-guide-project', this._guideProjectHandler);
+        window.addEventListener('elera-open-code', this._openCodeHandler);
+        window.addEventListener('elera-code-insert', this._codeInsertHandler);
         accountService.addEventListener('change', this._accountHandler);
         projectLibrary.addEventListener('change', this._libraryHandler);
+        installActivityHooks({ store: physicalCircuitStore, account: accountService });
         accountService.init().then(this._accountHandler);
         this._refreshCurrentProjectName();
         const firstVisit = shouldAutoShowTour({
@@ -377,6 +387,7 @@ class CircuitApp extends LitElement {
         const publishedId = publishedProjectId(location.hash);
         try {
             shared = publishedId ? (await accountService.openSharedProject(publishedId))?.data : await decodeShareHash(location.hash);
+            if (publishedId || shared) logActivity('shared_link_loaded', { published: Boolean(publishedId), found: Boolean(shared) });
             if (publishedId && !shared) showToast('This shared circuit no longer exists, or sharing is switched off here.', 'error');
         } catch {
             showToast(publishedId ? 'The shared circuit could not be loaded. Check your connection and open the link again.'
@@ -391,9 +402,13 @@ class CircuitApp extends LitElement {
             message: 'It replaces the circuit on the canvas. Save yours first if you want to keep it.',
             confirmLabel: 'Open shared circuit',
             cancelLabel: 'Keep mine',
-        })) return;
+        })) {
+            logActivity('shared_link_declined');
+            return;
+        }
         try {
             physicalCircuitStore.importProject(shared);
+            logActivity('shared_link_opened', { parts: shared.components?.length || 0 });
             projectLibrary.setCurrentProjectId(null);
             this._fitCircuit();
             showToast('Shared circuit opened. It is your own copy; changes do not affect the original.', 'success');
@@ -427,6 +442,7 @@ class CircuitApp extends LitElement {
         }
         try {
             await navigator.clipboard.writeText(link);
+            logActivity('share_link_copied', { published: link.includes('#s=') });
             showToast('Link copied. Anyone who opens it gets their own copy of this circuit.', 'success');
         } catch {
             // Clipboard access can be blocked; the address bar is the fallback.
@@ -447,6 +463,7 @@ class CircuitApp extends LitElement {
             confirmLabel: 'Download as spreadsheet',
             cancelLabel: 'Close',
         })) return;
+        logActivity('parts_list_downloaded', { rows: rows.length });
         const csv = ['Quantity,Part', ...rows.map(([label, count]) => `${count},"${label.replace(/"/g, '""')}"`)].join('\r\n');
         const linkElement = document.createElement('a');
         // The BOM mark makes Excel read the Ω sign correctly.
@@ -462,6 +479,8 @@ class CircuitApp extends LitElement {
         physicalCircuitStore.removeEventListener('settings-change', this._settingsHandler);
         window.removeEventListener('elera-open-ai-settings', this._aiSettingsHandler);
         window.removeEventListener('elera-guide-project', this._guideProjectHandler);
+        window.removeEventListener('elera-open-code', this._openCodeHandler);
+        window.removeEventListener('elera-code-insert', this._codeInsertHandler);
         accountService.removeEventListener('change', this._accountHandler);
         projectLibrary.removeEventListener('change', this._libraryHandler);
     }
@@ -487,19 +506,21 @@ class CircuitApp extends LitElement {
             confirmLabel: 'Clear',
             danger: true,
         })) {
+            logActivity('canvas_cleared', { parts: physicalCircuitStore.project.components.length });
             physicalCircuitStore.clear();
             projectLibrary.setCurrentProjectId(null);
         }
     }
 
-    _undoAction() { physicalCircuitStore.undo(); }
-    _redoAction() { physicalCircuitStore.redo(); }
+    _undoAction() { logActivity('undo', { done: physicalCircuitStore.undo() }); }
+    _redoAction() { logActivity('redo', { done: physicalCircuitStore.redo() }); }
     // Save updates the open project in the library; a circuit that was never
     // named opens the Projects dialog so the student can give it a name.
     async _saveProject() {
         physicalCircuitStore.save();
         const id = projectLibrary.getCurrentProjectId();
         const saved = id ? await projectLibrary.update(id, physicalCircuitStore.project) : null;
+        logActivity('save_pressed', { project: saved?.name || null });
         if (!saved) {
             this._openProjects({ promptName: true });
             return;
@@ -509,12 +530,14 @@ class CircuitApp extends LitElement {
         this._saveLabelTimer = setTimeout(() => { this._saveLabel = 'Save'; }, 1600);
     }
     async _cleanupWires() {
+        logActivity('clean_wires', { wires: physicalCircuitStore.project.wires.length });
         physicalCircuitStore.transaction('clean-wire-routes', project => {
             for (const wire of project.wires) wire.route = { mode: 'auto', waypoints: [] };
         });
         await physicalCircuitStore.whenRoutesSettled();
     }
     _resetWires() {
+        logActivity('reset_wires', { wires: physicalCircuitStore.project.wires.length });
         physicalCircuitStore.transaction('reset-wire-routes', project => {
             for (const wire of project.wires) wire.route = { mode: 'auto', waypoints: [] };
         });
@@ -525,10 +548,12 @@ class CircuitApp extends LitElement {
         this._layoutInProgress = true;
         try {
             const result = autoLayoutPhysicalStore(physicalCircuitStore);
+            logActivity('auto_layout', { status: result.status, reason: result.status === 'success' ? null : describeAutomationFailure(result), parts: physicalCircuitStore.project.components.length, wires: physicalCircuitStore.project.wires.length });
             if (result.status !== 'success') showToast(`Auto Layout could not finish. ${describeAutomationFailure(result)}`, 'warning');
             else await physicalCircuitStore.whenRoutesSettled();
         } catch (error) {
             console.error('[CircuitSense] Auto layout failed:', error);
+            logActivity('auto_layout', { status: 'crashed', reason: error?.message || String(error) });
         } finally {
             this._layoutInProgress = false;
         }
@@ -536,6 +561,7 @@ class CircuitApp extends LitElement {
 
     async _autoWireAll() {
         const result = autoWirePhysicalStore(physicalCircuitStore);
+        logActivity('auto_wire', { status: result.status, connections: result.success, parts: result.total, errors: result.errors?.length || 0, reason: result.status === 'failure' ? describeAutomationFailure(result) : null, wires: physicalCircuitStore.project.wires.length });
         if (result.total === 0) {
             showToast('No components to auto-wire. Add components with pins first.', 'info');
             return;
@@ -554,16 +580,16 @@ class CircuitApp extends LitElement {
 
     _toggleAi() {
         const panel = this.shadowRoot.querySelector('ai-assistant');
-        if (panel) {
-            panel.toggle();
-            this._aiOpen = !this._aiOpen;
-        }
+        logActivity(this._aiOpen ? 'ai_panel_closed' : 'ai_panel_opened');
+        // The panel reports its new state with panel-toggle, which keeps _aiOpen in step.
+        if (panel) panel.toggle();
     }
 
     _exportProject() {
         const dataStr = physicalCircuitStore.exportProject();
         const dataUri = 'data:application/json;charset=utf-8,'+ encodeURIComponent(dataStr);
         const exportFileDefaultName = 'circuit-project.json';
+        logActivity('project_exported');
 
         const linkElement = document.createElement('a');
         linkElement.setAttribute('href', dataUri);
@@ -572,6 +598,7 @@ class CircuitApp extends LitElement {
     }
 
     async _exportImage(format) {
+        logActivity('image_exported', { format });
         const canvas = this.shadowRoot.querySelector('circuit-canvas');
         const image = await renderCircuitImage(canvas, format).catch(error => {
             console.error('Image export failed', error);
@@ -609,7 +636,10 @@ class CircuitApp extends LitElement {
                 try {
                     physicalCircuitStore.importProject(event.target.result);
                     projectLibrary.setCurrentProjectId(null);
+                    const uatTask = physicalCircuitStore.project.properties?.uatTask || null;
+                    logActivity(uatTask ? 'project_opened' : 'project_imported', { source: 'import', uatTask, parts: physicalCircuitStore.project.components.length });
                 } catch {
+                    logActivity('project_import_failed');
                     showToast('Failed to load project file. It may be corrupted or invalid.', 'error');
                 }
             };
@@ -640,6 +670,7 @@ class CircuitApp extends LitElement {
     }
 
     async _handleLogout() {
+        logActivity('sign_out_pressed');
         this._loginOpen = false;
         await accountService.signOut();
     }
@@ -657,11 +688,14 @@ class CircuitApp extends LitElement {
     }
 
     _openBuilder(event) {
+        logActivity('part_builder_opened', { editing: event?.detail?.componentId || null });
         this._builderComponentId = event?.detail?.componentId || null;
         this._builderOpen = true;
     }
 
-    _closeBuilder() {
+    _closeBuilder(event) {
+        if (event?.type === 'component-created') logActivity('custom_part_created', { name: event.detail?.component?.name || null, pins: (event.detail?.component?.pins || []).map(pin => pin.name || pin.id).slice(0, 40) });
+        else if (event?.type === 'close' && this._builderOpen) logActivity('part_builder_closed');
         this._builderOpen = false;
         this._builderComponentId = null;
     }
@@ -669,6 +703,7 @@ class CircuitApp extends LitElement {
     // Wires on a placed custom part follow its renamed pins; wires on removed pins go.
     _onComponentUpdated(event) {
         const { componentId, pinChanges } = event?.detail || {};
+        logActivity('custom_part_updated', { componentId: componentId || null });
         if (componentId && pinChanges) {
             const preview = migrateCustomPinRefs(physicalCircuitStore.project, componentId, pinChanges.renames, pinChanges.removed);
             if (preview.changed) {
@@ -689,15 +724,26 @@ class CircuitApp extends LitElement {
     }
 
     _openLessons() {
+        logActivity('lessons_opened');
         this._lessonsOpen = true;
     }
 
     _toggleCode() {
         this._codeOpen = !this._codeOpen;
+        logActivity(this._codeOpen ? 'code_panel_opened' : 'code_panel_closed');
         // The code panel brings the simulator with it, so it only loads when first opened.
         if (this._codeOpen) import('./components/code-panel.js');
         // The canvas gets shorter, so bring the whole circuit back into view.
         if (this._codeOpen) this._fitCircuit();
+    }
+
+    // Opens the code panel if needed, then hands it the code from the AI chat.
+    async _insertCode(code) {
+        if (!code) return;
+        if (!this._codeOpen) this._toggleCode();
+        await customElements.whenDefined('code-panel');
+        await this.updateComplete;
+        await this.shadowRoot.querySelector('code-panel')?.insertCode(code);
     }
 
     _fitCircuit() {
@@ -725,6 +771,7 @@ class CircuitApp extends LitElement {
     // A circuit and its code for "when this, then that": rebuilt step by step, or put straight on the canvas.
     async _buildGoal(goal, guided) {
         const built = buildGoalProject(goal);
+        logActivity('goal_build', { goal, guided: Boolean(guided), error: built.error || null });
         if (built.error) {
             showToast(built.error, 'warning');
             return;
@@ -759,6 +806,7 @@ class CircuitApp extends LitElement {
             message: `Start ${subject}? The canvas will be cleared, so save first if you want to keep what is on it.`,
             confirmLabel: 'Start',
         }))) return;
+        logActivity('lesson_started', { lessonId: lesson?.id || null, title: lesson?.title || name || null, guidedRebuild: !lesson });
         physicalCircuitStore.clear();
         physicalCircuitStore.transaction('lesson-start', next => { next.surfaces = structuredClone(target.surfaces); });
         projectLibrary.setCurrentProjectId(null);
@@ -768,6 +816,7 @@ class CircuitApp extends LitElement {
 
     async _closeGuide(event) {
         const session = this._guideSession;
+        logActivity('lesson_closed', { lessonId: session?.lesson?.id || null, finished: Boolean(event?.detail?.finished) });
         // Leaving an unfinished rebuild of the student's own circuit offers it back.
         if (!session?.lesson && !event?.detail?.finished
             && await confirmDialog({
@@ -777,6 +826,7 @@ class CircuitApp extends LitElement {
                 cancelLabel: 'Keep canvas',
             })) {
             physicalCircuitStore.importProject(session.target);
+            logActivity('guided_rebuild_restored');
         }
         this._guideSession = null;
         window.dispatchEvent(new CustomEvent('elera-lesson-fit', { detail: null }));
@@ -784,6 +834,7 @@ class CircuitApp extends LitElement {
 
     _onLessonComplete(event) {
         const lessonId = event.detail?.lessonId;
+        logActivity('lesson_completed', { lessonId: lessonId || null });
         if (!lessonId || this._completedLessons.includes(lessonId)) return;
         this._completedLessons = [...this._completedLessons, lessonId];
         try {
@@ -791,6 +842,13 @@ class CircuitApp extends LitElement {
         } catch {
             // Progress badges are a convenience; the lesson itself still works.
         }
+    }
+
+    // UAT backup: every event this browser recorded, as a spreadsheet.
+    _downloadActivityLog() {
+        logActivity('activity_log_downloaded');
+        activityLog.upload();
+        activityLog.downloadCsv();
     }
 
     _runOverflowAction(event, action) {
@@ -853,6 +911,7 @@ class CircuitApp extends LitElement {
           <details class="action-overflow">
             <summary title="More actions" aria-label="More actions">${faIcon('ellipsis')}<span class="summary-label">More</span></summary>
             <div class="mode-popover action-popover">
+              <button class="toolbar-btn btn-action phone-save" @click=${event => this._runOverflowAction(event, this._saveProject)}>${faIcon('save')} Save project</button>
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._openLessons)}>${faIcon('graduation')} Learn</button>
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._toggleCode)}>${faIcon('play')} Code and simulate</button>
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._cleanupWires)}>${faIcon('wrench')} Clean wire routes</button>
@@ -868,6 +927,7 @@ class CircuitApp extends LitElement {
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._toggleAi)}>${faIcon('wand')} AI assistant</button>
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._openProjects)}>${faIcon('folder')} Projects</button>
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._openTour)}>${faIcon('circleQuestion')} Quick tour</button>
+              ${activityLog.enabled ? html`<button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._downloadActivityLog)}>${faIcon('download')} Download activity log</button>` : ''}
               <button class="toolbar-btn btn-action danger" @click=${event => this._runOverflowAction(event, this._clearProject)}>${faIcon('trash')} Clear circuit</button>
             </div>
           </details>
@@ -915,7 +975,7 @@ class CircuitApp extends LitElement {
         .canGuideCurrent=${physicalCircuitStore.project.components.length > 0}
         @close=${() => { this._lessonsOpen = false; }} @start-lesson=${this._onStartLesson}></lessons-modal>
       <onboarding-tour .open=${this._tourOpen} @close=${this._closeTour}></onboarding-tour>
-      <ai-assistant @open-ai-settings=${this._openAiSettings}></ai-assistant>
+      <ai-assistant @open-ai-settings=${this._openAiSettings} @panel-toggle=${event => { this._aiOpen = Boolean(event.detail?.open); }}></ai-assistant>
       <projects-modal></projects-modal>
       <login-modal
         .open=${this._loginOpen}

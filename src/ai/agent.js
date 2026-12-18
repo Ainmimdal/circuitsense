@@ -1,14 +1,14 @@
-import { getComponentDef } from '../component-library.js';
-import { validatePhysicalProject } from '../physical/validation.js';
 import { MAX_AI_TOOL_ROUNDS, aiSettingsReady, normalizeAiSettings } from './config.js';
 import { requestChatCompletion } from './providers.js';
+import { circuitPinMap, currentSketch, requestIntent, validationLines } from './context.js';
 import { createEleraToolRegistry, toolDefinitions } from './tools.js';
 
-const MAX_TOOL_RESULT_CHARS = 14000;
+// Every request re-sends the conversation, so these stay small: free models allow few tokens a minute.
+const MAX_TOOL_RESULT_CHARS = 6000;
 const MAX_HISTORY_MESSAGES = 48;
 const MAX_HISTORY_CHARS = 32000;
 const MAX_SUMMARY_CHARS = 6000;
-const RECENT_USER_TURNS = 8;
+const RECENT_USER_TURNS = 4;
 
 export class AiAgentError extends Error {
     constructor(message, code = 'AI_AGENT_ERROR') {
@@ -38,8 +38,10 @@ function parseArguments(raw, toolName) {
 
 function safeToolResult(value) {
     let serialized;
+    // `ui` carries data for the chat panel only (such as the code an Undo restores).
+    const forModel = value && typeof value === 'object' && 'ui' in value ? (({ ui, ...rest }) => rest)(value) : value;
     try {
-        serialized = JSON.stringify(value ?? null);
+        serialized = JSON.stringify(forModel ?? null);
     } catch {
         serialized = JSON.stringify({ status: 'error', error: 'Tool returned a non-serializable result.' });
     }
@@ -94,34 +96,13 @@ function addUsage(total, usage) {
     };
 }
 
-function circuitSnapshot(store, settings) {
-    const snapshot = {};
-    if (settings.includeCircuitJson) {
-        snapshot.circuit = {
-            components: store.project.components.slice(0, 80).map(component => ({
-                instanceId: component.id,
-                componentId: component.definitionId,
-                name: getComponentDef(component.definitionId)?.name || component.definitionId,
-                placement: component.placement,
-            })),
-            wires: store.project.wires.slice(0, 160).map(wire => ({ id: wire.id, from: wire.from, to: wire.to })),
-            surfaces: store.project.surfaces.slice(0, 20).map(surface => ({ id: surface.id, type: surface.type })),
-            totals: {
-                components: store.project.components.length,
-                wires: store.project.wires.length,
-                surfaces: store.project.surfaces.length,
-            },
-        };
-    }
-    if (settings.includeValidationErrors) {
-        const issues = validatePhysicalProject(store.project).all;
-        snapshot.validation = issues.slice(0, 60).map(issue => ({
-            id: issue.id, severity: issue.severity, message: issue.message, instanceId: issue.instanceId || undefined,
-        }));
-        snapshot.validationTotal = issues.length;
-    }
-    if (settings.includeProjectMetadata) snapshot.metadata = store.project.properties || {};
-    return snapshot;
+function projectContextLines(store, settings, intent) {
+    const lines = [];
+    if (settings.includeCircuitJson) lines.push(circuitPinMap(store.project));
+    if (settings.includeValidationErrors) lines.push(validationLines(store.project));
+    if (settings.includeProjectMetadata) lines.push(`Project properties: ${JSON.stringify({ ...(store.project.properties || {}), sketch: undefined })}`);
+    if (intent === 'code' || intent === 'both') lines.push(`Sketch in the Code tab now:\n\`\`\`cpp\n${currentSketch(store.project)}\n\`\`\``);
+    return lines;
 }
 
 export function buildEleraSystemPrompt(store, settings) {
@@ -133,25 +114,20 @@ export function buildEleraSystemPrompt(store, settings) {
         includeCodeByDefault: normalized.includeCodeByDefault,
     };
     return [
-        'You are Elera AI, the circuit-building agent inside the Elera Arduino editor.',
-        'You may reason about circuits, but only Elera tools may inspect or mutate the actual project.',
-        'Use exact component and instance IDs returned by Elera tools.',
-        'For a build request, first identify every required component type. Resolve all unknown component IDs together with one list_available_components call using its queries array. Never call it once per component, never repeat a resolved query, and reuse its result from conversation history.',
-        'Inspect the circuit as needed, place all required parts in one call, identify every required signal type, and batch compatible-pin requirements in find_compatible_pins.',
-        'You choose every exact controller pin, then commit those choices with connect_pins. Determine circuit topology first; optimize physical presentation afterward.',
-        'After semantic wiring, validate, run arrange_components, run route_wires, then validate the final physical circuit. A build is successful when validation has zero errors; report any warnings.',
-        'Auto Wire is a separate deterministic pin-allocation helper. Use auto_wire only when the user explicitly requests automatic wiring or when you intentionally choose that helper instead of selecting pins yourself.',
-        'Never invent successful placements, pins, wires, validation results, or instance IDs. Never claim a tool ran until its result says it succeeded.',
-        'Do not clear or delete existing work unless the user clearly asked to replace/remove it. Elera’s pin metadata and deterministic validation engines are authoritative.',
-        'If you include Arduino code, derive every pin constant from the final inspected circuit and explain any remaining validation warning.',
-        'Keep the final response concise and student-friendly.',
+        'You are Elera AI, the assistant inside the Elera Arduino editor. Students are complete beginners.',
+        'Only Elera tools may inspect or change the project. Use exact instance IDs from the project context or tools, and never claim a tool succeeded before its result says so.',
+        'Building: resolve every unknown part with one list_available_components call using its queries array (never call it once per component, never repeat a query). Place all parts in one place_components call. Batch pin needs in find_compatible_pins, choose exact controller pins, and commit them with connect_pins.',
+        'After wiring: validate_circuit, arrange_components, route_wires, then validate_circuit again. Success means zero errors; mention warnings. Use auto_wire only when the user asks for automatic wiring.',
+        'Do not clear or delete work unless the user clearly asked. Elera pin data and validation are authoritative.',
+        'Code: when the user asks for code or a code change, call write_sketch with the whole sketch; it goes straight into the Code tab. Never paste a whole sketch in your reply. Take pin numbers from the connected pins in the project context.',
+        'Replies: short, friendly Markdown. Use a fenced code block only for a short snippet of a few lines.',
         `User preferences: ${JSON.stringify(preferences)}`,
     ].join('\n');
 }
 
-export function buildEleraProjectContext(store, settings) {
+export function buildEleraProjectContext(store, settings, intent = 'circuit') {
     const normalized = normalizeAiSettings(settings);
-    return `Current Elera project context for this user turn. It is newer than earlier project snapshots: ${JSON.stringify(circuitSnapshot(store, normalized))}`;
+    return ['Current Elera project context for this user turn:', ...projectContextLines(store, normalized, intent)].join('\n');
 }
 
 // eleraContext only marks the project snapshot inside this agent's history. Providers such as
@@ -191,6 +167,7 @@ export class EleraAiAgent {
         this.runUsage = emptyUsage();
         this.running = false;
         this.catalogQueriesThisRun = new Set();
+        this.changesApprovedThisRun = false;
     }
 
     updateSettings(settings) {
@@ -291,8 +268,10 @@ export class EleraAiAgent {
     }
 
     #shouldRequestApproval(toolEntry) {
-        if (!toolEntry.mutating) return false;
+        if (!toolEntry.mutating || toolEntry.noApproval) return false;
         if (toolEntry.alwaysConfirm) return true;
+        // One yes covers the rest of the request, so a multi-step build asks once.
+        if (this.changesApprovedThisRun) return false;
         return ['ask-before-apply', 'explain-first'].includes(this.settings.actionMode);
     }
 
@@ -332,7 +311,8 @@ export class EleraAiAgent {
             }
         }
 
-        await this.#emit({ type: 'tool-call', ...eventBase, args, status: this.#shouldRequestApproval(entry) ? 'pending' : 'running' });
+        const needsApproval = this.#shouldRequestApproval(entry);
+        await this.#emit({ type: 'tool-call', ...eventBase, args, status: needsApproval ? 'pending' : 'running' });
         if (signal?.aborted) throw new DOMException('The request was cancelled.', 'AbortError');
 
         if (entry.mutating && this.settings.actionMode === 'suggest-only') {
@@ -341,7 +321,7 @@ export class EleraAiAgent {
             return result;
         }
 
-        if (this.#shouldRequestApproval(entry)) {
+        if (needsApproval) {
             const approved = typeof this.approve === 'function' && await this.approve({
                 callId: call.id, name, args, description: entry.description, alwaysConfirm: entry.alwaysConfirm,
             });
@@ -350,6 +330,7 @@ export class EleraAiAgent {
                 await this.#emit({ type: 'tool-result', ...eventBase, args, status: 'rejected', result });
                 return result;
             }
+            this.changesApprovedThisRun = true;
             await this.#emit({ type: 'tool-call', ...eventBase, args, status: 'running' });
         }
 
@@ -365,18 +346,23 @@ export class EleraAiAgent {
         }
     }
 
-    async run(prompt, { signal } = {}) {
+    async run(prompt, { signal, intent: requestedIntent } = {}) {
         const userText = String(prompt || '').trim();
         if (!userText) throw new AiAgentError('Enter a circuit request first.', 'EMPTY_PROMPT');
         if (this.running) throw new AiAgentError('Elera AI is already working.', 'AGENT_BUSY');
         if (!aiSettingsReady(this.settings)) throw new AiAgentError('Add an API key in AI settings first.', 'MISSING_API_KEY');
         this.running = true;
         this.catalogQueriesThisRun = new Set();
+        this.changesApprovedThisRun = false;
         this.runUsage = emptyUsage();
         this.#compactHistory();
+        // The Code tab's buttons say their intent; typed requests are read from their words.
+        const intent = ['code', 'circuit', 'both'].includes(requestedIntent) ? requestedIntent : requestIntent(userText);
+        // Only the newest project snapshot is useful; older ones would be sent again on every request.
+        this.history = this.history.filter(message => !message.eleraContext);
         this.history.push({
             role: 'user',
-            content: buildEleraProjectContext(this.store, this.settings),
+            content: buildEleraProjectContext(this.store, this.settings, intent),
             eleraContext: true,
         });
         this.history.push({ role: 'user', content: userText });
@@ -389,7 +375,7 @@ export class EleraAiAgent {
             for (let toolRound = 0; toolRound < maxToolRounds; toolRound++) {
                 if (signal?.aborted) throw new DOMException('The request was cancelled.', 'AbortError');
                 await this.#emit({ type: 'thinking', round: requestRounds });
-                const response = await this.#requestModel(toolDefinitions(this.registry), signal);
+                const response = await this.#requestModel(toolDefinitions(this.registry, intent), signal);
                 requestRounds++;
                 const assistant = response.message;
                 this.history.push(assistant);
