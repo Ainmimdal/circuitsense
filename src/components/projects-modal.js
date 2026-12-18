@@ -234,6 +234,24 @@ class ProjectsModal extends LitElement {
         .project-item.current { border-color: var(--accent-boards, #22c55e); }
         .signin-tip { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px dashed var(--panel-border); border-radius: 4px; font-size: 12px; color: var(--text-muted); }
         .signin-tip button { flex: 0 0 auto; }
+
+        /* Long project names wrap inside the card; the buttons never leave it. */
+        :host { box-sizing: border-box; padding: 16px; }
+        .modal { width: 560px; max-width: 100%; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); }
+        .save-section input { min-width: 0; }
+        button { white-space: nowrap; }
+        .project-item { flex-wrap: wrap; gap: 12px; }
+        .project-info { flex: 1 1 200px; min-width: 0; }
+        .project-name { overflow-wrap: anywhere; line-height: 1.35; }
+        .open-tag { display: inline-block; white-space: nowrap; }
+        .project-actions { flex: 0 0 auto; }
+        @media (max-width: 480px) {
+            .header, .body { padding: 16px; }
+            .project-item { padding: 12px; }
+            .project-actions { flex: 1 1 100%; }
+            .project-actions button { flex: 1 1 0; padding: 0 8px; }
+            .signin-tip { flex-wrap: wrap; }
+        }
     `;
 
     constructor() {
@@ -382,7 +400,7 @@ class ProjectsModal extends LitElement {
                         <h2>My projects</h2>
                         ${this._renderSyncBadge()}
                     </div>
-                    <button class="close-btn" @click=${this._close}>${faIcon('xmark')}</button>
+                    <button class="close-btn" @click=${this._close} title="Close" aria-label="Close">${faIcon('xmark')}</button>
                 </div>
                 <div class="body">
                     <div class="save-section">
@@ -414,7 +432,7 @@ class ProjectsModal extends LitElement {
                             <div class="project-item ${p.id === this._currentId ? 'current' : ''}">
                                 <div class="project-info">
                                     <span class="project-name">${p.name}${p.id === this._currentId ? html`<span class="open-tag">Open now</span>` : ''}</span>
-                                    <span class="project-date">Last updated ${new Date(p.updatedAt).toLocaleString()}</span>
+                                    <span class="project-date">Last saved ${new Date(p.updatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</span>
                                 </div>
                                 <div class="project-actions">
                                     <button class="btn-action" @click=${() => this._loadProject(p.id)}>Open</button>
