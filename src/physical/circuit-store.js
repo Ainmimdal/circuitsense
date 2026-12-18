@@ -1,6 +1,6 @@
 import { createHalfBreadboardSurface } from './breadboard.js';
 import { routingFootprintsForProject } from './footprints.js';
-import { createPhysicalProject, normalizePersistedProject, resolveConnectionWorldPoint } from './model.js';
+import { createPhysicalProject, normalizePersistedProject, pruneOrphanReferences, resolveConnectionWorldPoint } from './model.js';
 import { pinExitDirection, routeAllWires, routeWire } from './routing.js';
 import { createRoutingWorkerClient } from './routing-worker-client.js';
 import { moveWireRouteEndpoints } from './wire-edit.js';
@@ -159,6 +159,8 @@ export class PhysicalCircuitStore extends EventTarget {
     execute(command) {
         const next = structuredClone(this.project);
         command.apply(next);
+        // No command may leave a wire attached to a part or breadboard that is gone.
+        pruneOrphanReferences(next);
         let rerouteWireIds = command.wireIds ? new Set(command.wireIds) : null;
         if (command.type === 'move-selection' && command.componentIds) {
             rerouteWireIds ||= new Set();

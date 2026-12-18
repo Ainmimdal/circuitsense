@@ -229,7 +229,9 @@ class ValidationBar extends LitElement {
     }
 
     _onIssueClick(issue) {
-        if (issue.instanceId) {
+        if (issue.wireId) {
+            window.dispatchEvent(new CustomEvent('elera-select-physical-wire', { detail: { wireId: issue.wireId } }));
+        } else if (issue.instanceId) {
             window.dispatchEvent(new CustomEvent('elera-select-physical-component', { detail: { componentId: issue.instanceId } }));
         }
     }
@@ -262,7 +264,7 @@ class ValidationBar extends LitElement {
               <div class="issue-severity ${issue.severity}"></div>
               <div class="issue-message">
                 ${issue.message}
-                ${issue.instanceId ? html`
+                ${issue.instanceId || issue.wireId ? html`
                   <span class="issue-component">(click to highlight)</span>
                 ` : ''}
               </div>

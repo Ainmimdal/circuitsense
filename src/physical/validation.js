@@ -7,8 +7,34 @@ import { validateElectrical } from './electrical-validation.js';
 
 export const PHYSICAL_SEVERITY = Object.freeze({ ERROR: 'error', WARNING: 'warning', INFO: 'info' });
 
-function issue(id, severity, message, componentId = null, icon = null) {
-    return { id, severity, message, instanceId: componentId, icon };
+function issue(id, severity, message, componentId = null, icon = null, extra = {}) {
+    return { id, severity, message, instanceId: componentId, icon, ...extra };
+}
+
+function partName(project, componentId) {
+    const component = (project.components || []).find(item => item.id === componentId);
+    if (!component) return null;
+    return getComponentDef(component.definitionId)?.name || component.definitionId;
+}
+
+/** Plain-language name for one end of a wire, e.g. "Arduino Nano pin 5V". */
+export function describeConnectionRef(project, ref) {
+    if (ref?.type === 'component-pin') {
+        const name = partName(project, ref.componentId);
+        return name ? `${name} pin ${ref.pinId}` : `pin ${ref.pinId} of a deleted part`;
+    }
+    if (ref?.type === 'surface-hole') {
+        const surface = (project.surfaces || []).find(item => item.id === ref.surfaceId);
+        return surface ? `breadboard hole ${ref.holeId}` : `hole ${ref.holeId} of a deleted breadboard`;
+    }
+    return 'an unknown point';
+}
+
+function wireOwner(project, wire) {
+    for (const ref of [wire.from, wire.to]) {
+        if (ref?.type === 'component-pin' && partName(project, ref.componentId)) return ref.componentId;
+    }
+    return null;
 }
 
 export function validatePhysicalProject(project) {
@@ -42,10 +68,11 @@ export function validatePhysicalProject(project) {
         if (state.occupants.length < 2) continue;
         const pins = state.occupants.filter(item => item.type === HOLE_OCCUPANCY.COMPONENT_PIN);
         const endpoints = state.occupants.filter(item => item.type === HOLE_OCCUPANCY.WIRE_ENDPOINT);
-        let message = `${state.holeId} has conflicting physical occupants.`;
-        if (pins.length > 1) message = `${state.holeId} is occupied by more than one component pin.`;
-        else if (pins.length && endpoints.length) message = `${state.holeId} cannot contain both a component pin and a jumper endpoint.`;
-        else if (endpoints.length > 1) message = `${state.holeId} is occupied by more than one jumper endpoint.`;
+        const hole = `Breadboard hole ${state.holeId}`;
+        let message = `${hole} has two things plugged into it. Move one to a free hole.`;
+        if (pins.length > 1) message = `${hole} has legs from two parts in it. Move one part so each leg has its own hole.`;
+        else if (pins.length && endpoints.length) message = `${hole} has both a part leg and a wire in it. Move the wire to another hole in the same row.`;
+        else if (endpoints.length > 1) message = `${hole} has two wires in it. Move one wire to another hole in the same row.`;
         all.push(issue(`occupied:${state.key}`, PHYSICAL_SEVERITY.ERROR, message,
             pins[0]?.componentId || null, 'circleXmark'));
     }
@@ -53,12 +80,17 @@ export function validatePhysicalProject(project) {
     for (const wire of project.wires || []) {
         const from = resolveConnectionWorldPoint(project, wire.from);
         const to = resolveConnectionWorldPoint(project, wire.to);
+        const owner = wireOwner(project, wire);
         if (!from || !to) {
-            all.push(issue(`broken-wire:${wire.id}`, PHYSICAL_SEVERITY.ERROR,
-                `Wire ${wire.id} has a missing endpoint.`, null, 'circleXmark'));
+            const [good, bad] = from ? [wire.from, wire.to] : [wire.to, wire.from];
+            const message = from || to
+                ? `The wire from ${describeConnectionRef(project, good)} is not connected to anything at the other end (${describeConnectionRef(project, bad)}). Delete it or reconnect it.`
+                : `A wire is not connected at either end. Delete it.`;
+            all.push(issue(`broken-wire:${wire.id}`, PHYSICAL_SEVERITY.ERROR, message, owner, 'circleXmark', { wireId: wire.id }));
         } else if (wire.from?.type === wire.to?.type && JSON.stringify(wire.from) === JSON.stringify(wire.to)) {
             all.push(issue(`loop-wire:${wire.id}`, PHYSICAL_SEVERITY.WARNING,
-                `Wire ${wire.id} connects a terminal to itself.`, null, 'triangleExclamation'));
+                `A wire at ${describeConnectionRef(project, wire.from)} loops back to the same spot. Delete it.`,
+                owner, 'triangleExclamation', { wireId: wire.id }));
         }
     }
 
@@ -67,7 +99,8 @@ export function validatePhysicalProject(project) {
         if (ref?.type !== 'surface-hole') continue;
         const state = holeStates.get(`${ref.surfaceId}:${ref.holeId}`);
         if (!state) all.push(issue(`invalid-wire-hole:${wire.id}:${ref.surfaceId}:${ref.holeId}`,
-            PHYSICAL_SEVERITY.ERROR, `Wire ${wire.id} ends outside a valid breadboard hole.`, null, 'circleXmark'));
+            PHYSICAL_SEVERITY.ERROR, `A wire from ${describeConnectionRef(project, ref === wire.from ? wire.to : wire.from)} ends outside the breadboard holes. Drag its end onto a hole.`,
+            wireOwner(project, wire), 'circleXmark', { wireId: wire.id }));
     }
 
     const intent = Array.isArray(project.properties?.netlistIntent) ? project.properties.netlistIntent : [];
@@ -100,7 +133,8 @@ export function validatePhysicalProject(project) {
                 return !connectivity.areConnected(firstRef, ref);
             });
             if (disconnected) all.push(issue(`incomplete-net:${[...refs].sort()[0]}`, PHYSICAL_SEVERITY.ERROR,
-                'A required circuit net is not completely connected.', null, 'circleXmark'));
+                `${describeConnectionRef(project, firstRef)} is missing some of its planned wires. Run Auto Wire or add the missing wires.`,
+                firstRef.type === 'component-pin' ? firstRef.componentId : null, 'circleXmark'));
         }
 
         const groupNets = new Map();
@@ -126,8 +160,8 @@ export function validatePhysicalProject(project) {
         const without = { ...project, wires: project.wires.filter(item => item.id !== wire.id) };
         if (new ConnectivityResolver(without).areConnected(wire.from, wire.to)) {
             all.push(issue(`redundant-wire:${wire.id}`, PHYSICAL_SEVERITY.WARNING,
-                `Generated wire ${wire.id} is redundant because fixed connectivity already completes the connection.`,
-                null, 'triangleExclamation'));
+                `The wire from ${describeConnectionRef(project, wire.from)} to ${describeConnectionRef(project, wire.to)} is not needed: they are already connected through the breadboard.`,
+                wireOwner(project, wire), 'triangleExclamation', { wireId: wire.id }));
         }
     }
 

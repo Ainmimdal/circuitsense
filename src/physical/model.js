@@ -82,6 +82,31 @@ export function resolveConnectionWorldPoint(project, ref) {
     return applyTransform(projectFootprintPoint(footprint, pin), componentWorldTransform(project, component));
 }
 
+/**
+ * Drops wires and netlist-intent edges that point at a component or
+ * breadboard that no longer exists. Deleting a part from any path (toolbar,
+ * keyboard, AI tools, an old save) must never leave a wire hanging in the
+ * air, so the store runs this after every change and on load.
+ * Returns how many wires were removed.
+ */
+export function pruneOrphanReferences(project) {
+    const componentIds = new Set((project.components || []).map(component => component.id));
+    const surfaceIds = new Set((project.surfaces || []).map(surface => surface.id));
+    const refExists = ref => {
+        if (ref?.type === 'component-pin') return componentIds.has(ref.componentId);
+        if (ref?.type === 'surface-hole') return surfaceIds.has(ref.surfaceId);
+        return true;
+    };
+    const before = (project.wires || []).length;
+    project.wires = (project.wires || []).filter(wire => refExists(wire.from) && refExists(wire.to) &&
+        (wire.properties?.logicalTerminals || []).every(ref => !ref?.componentId || componentIds.has(ref.componentId)));
+    if (Array.isArray(project.properties?.netlistIntent)) {
+        project.properties.netlistIntent = project.properties.netlistIntent.filter(edge =>
+            refExists(edge.from) && refExists(edge.to));
+    }
+    return before - project.wires.length;
+}
+
 export function normalizePersistedProject(project) {
     if (!project || ![3, PHYSICAL_PROJECT_SCHEMA_VERSION].includes(Number(project.schemaVersion))) {
         throw new TypeError(`Expected physical project schema 3 or ${PHYSICAL_PROJECT_SCHEMA_VERSION}.`);
@@ -90,5 +115,6 @@ export function normalizePersistedProject(project) {
     for (const component of normalized.components) {
         if (component.definitionId === 'dip8' && component.footprintId === 'dip8-300mil') component.definitionId = 'test-ic';
     }
+    pruneOrphanReferences(normalized);
     return normalized;
 }

@@ -540,6 +540,9 @@ class CircuitCanvas extends LitElement {
             this._selectComponent(componentId);
             this._renderComponents();
         };
+        this._physicalSelectWireHandler = event => {
+            if (this._selectWire(event.detail?.wireId)) this._renderComponents();
+        };
         this._componentLibraryHandler = () => {
             this._pendingPinCalibration.clear();
             this._renderScene();
@@ -827,6 +830,7 @@ class CircuitCanvas extends LitElement {
         window.addEventListener('blur', this._blurHandler);
         window.addEventListener('elera-add-physical-component', this._physicalAddHandler);
         window.addEventListener('elera-select-physical-component', this._physicalSelectHandler);
+        window.addEventListener('elera-select-physical-wire', this._physicalSelectWireHandler);
         window.addEventListener('elera-lesson-ghost', this._lessonGhostHandler);
         window.addEventListener('elera-lesson-fit', this._lessonFitHandler);
         window.addEventListener('elera-simulation-state', this._simulationHandler);
@@ -844,6 +848,7 @@ class CircuitCanvas extends LitElement {
         clearTimeout(this._netHoverTimer);
         window.removeEventListener('elera-add-physical-component', this._physicalAddHandler);
         window.removeEventListener('elera-select-physical-component', this._physicalSelectHandler);
+        window.removeEventListener('elera-select-physical-wire', this._physicalSelectWireHandler);
         window.removeEventListener('elera-component-library-change', this._componentLibraryHandler);
         window.removeEventListener('elera-lesson-ghost', this._lessonGhostHandler);
         window.removeEventListener('elera-lesson-fit', this._lessonFitHandler);
