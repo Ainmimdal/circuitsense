@@ -32,7 +32,7 @@ class CodePanel extends LitElement {
 
     static styles = css`
         :host {
-            display: flex; flex-direction: column; min-height: 0;
+            display: flex; flex-direction: column; min-height: 0; container-type: inline-size;
             color: var(--text); background: var(--panel); border-top: 1px solid var(--panel-border);
             font-family: var(--font-ui, 'Public Sans', sans-serif);
         }
@@ -45,7 +45,7 @@ class CodePanel extends LitElement {
         button {
             height: 30px; padding: 0 11px; display: inline-flex; align-items: center; gap: 6px;
             border: 1px solid var(--panel-border); border-radius: 4px; color: var(--text); background: transparent;
-            font: 600 11.5px var(--font-ui, 'Public Sans', sans-serif); cursor: pointer;
+            font: 600 11.5px var(--font-ui, 'Public Sans', sans-serif); white-space: nowrap; flex-shrink: 0; cursor: pointer;
         }
         button:hover:not([disabled]) { background: var(--primary); }
         button[disabled] { opacity: .5; cursor: default; }
@@ -83,10 +83,18 @@ class CodePanel extends LitElement {
         }
         .serial pre:empty::before { content: 'Text from Serial.println appears here.'; color: var(--text-muted); font-family: var(--font-ui, sans-serif); }
 
-        @media (max-width: 900px) {
+        @container (max-width: 700px) {
             .body { grid-template-columns: 1fr; grid-template-rows: minmax(120px, 1fr) auto; overflow: auto; }
             .side { border-left: 0; border-top: 1px solid var(--panel-border); max-height: 40vh; }
             header .name { display: none; }
+        }
+        /* In a narrow panel (a phone, or beside the lesson guide) the header keeps every button on one line by shortening labels. */
+        @container (max-width: 560px) {
+            header { gap: 5px; padding: 7px 8px; }
+            header button { padding: 0 8px; }
+            header.busy strong { display: none; }
+            .long { display: none; }
+            header .state { margin-left: 0; white-space: nowrap; }
         }
     `;
 
@@ -169,7 +177,7 @@ class CodePanel extends LitElement {
             doc: this._projectSketch(),
             root: this.shadowRoot,
             parent: this.shadowRoot.querySelector('.editor'),
-            extensions: [basicSetup, cpp(), theme, syntaxHighlighting(colours), EditorView.updateListener.of(update => {
+            extensions: [basicSetup, cpp(), theme, EditorView.lineWrapping, syntaxHighlighting(colours), EditorView.updateListener.of(update => {
                 if (update.docChanged) this._saveSketch();
             })],
         });
@@ -366,14 +374,14 @@ class CodePanel extends LitElement {
         const running = this._status === 'running';
         const building = this._status === 'building';
         return html`
-            <header>
+            <header class=${running || building ? 'busy' : ''}>
                 <strong>Code</strong>
                 <span class="name">${this.lesson ? `${this.lesson.id}.ino` : 'sketch.ino'}</span>
-                ${running ? html`<span class="state" role="status"><i></i>Running on the Arduino</span>` : ''}
-                ${building ? html`<span class="state" role="status">Building your code…</span>` : ''}
+                ${running ? html`<span class="state" role="status"><i></i><span>Running<span class="long"> on the Arduino</span></span></span>` : ''}
+                ${building ? html`<span class="state" role="status">Building<span class="long">&nbsp;your code</span>…</span>` : ''}
                 <span class="spacer"></span>
-                <button @click=${this._writeFromCircuit} title="Write code that matches the parts and wires on the canvas">${faIcon('wand')} Write code for my circuit</button>
-                <button @click=${this._restoreStarter} title="Replace the code with the starter code">${faIcon('rotateLeft')} Starter code</button>
+                <button @click=${this._writeFromCircuit} title="Write code that matches the parts and wires on the canvas">${faIcon('wand')} <span>Write code<span class="long"> for my circuit</span></span></button>
+                <button @click=${this._restoreStarter} title="Replace the code with the starter code">${faIcon('rotateLeft')} <span>Starter<span class="long"> code</span></span></button>
                 ${running
                     ? html`<button @click=${this._stop}><span class="stop-mark"></span> Stop</button>`
                     : html`<button class="run" ?disabled=${building} @click=${this._run}>${faIcon('play')} Run</button>`}

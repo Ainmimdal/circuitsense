@@ -58,7 +58,7 @@ export function createCircuitSimulation(project) {
     if (!board) {
         return {
             error: controllers.length
-                ? 'The simulator can run code on an Arduino Uno, Nano, Mega, Nano RP2040 Connect or a Franzininho. ESP32 and other boards use chips it cannot copy yet, so swap the board to try your code here.'
+                ? 'The simulator can run code on an Arduino Uno, Nano, Mega, Nano RP2040 Connect or a Franzininho. ESP32 and other boards marked "Wiring only for now" can be wired up, but their code cannot run here yet. To try your code, swap in one of the boards named first.'
                 : 'Add an Arduino Uno to the canvas first. The code needs a board to run on.',
         };
     }
