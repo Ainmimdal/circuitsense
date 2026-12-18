@@ -7,6 +7,9 @@
   "name": "circuitsense",
   "main": "worker/index.js",
   "compatibility_date": "2026-10-01",
+  // Keep the variables set in the Cloudflare dashboard (such as GROQ_API_KEY when it is
+  // added as a plain variable) when a deploy runs; without this, each deploy removes them.
+  "keep_vars": true,
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
