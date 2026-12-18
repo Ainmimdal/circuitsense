@@ -13,6 +13,7 @@ import { defaultFootprintForComponent, getFootprintDefinition } from '../physica
 import { createComponentInstance } from '../physical/model.js';
 import { BreadboardSnapSolver } from '../physical/placement.js';
 import { validatePhysicalProject } from '../physical/validation.js';
+import { circuitPinMap, currentSketch, sketchBoard } from './context.js';
 
 const MAX_COMPONENTS_PER_CALL = 24;
 const MAX_WIRES_PER_CALL = 32;
@@ -68,24 +69,16 @@ function compactProject(project) {
     return {
         schemaVersion: project.schemaVersion,
         title: project.properties?.title || '',
-        surfaces: (project.surfaces || []).map(surface => ({
-            id: surface.id,
-            type: surface.type,
-            transform: surface.transform,
-        })),
+        surfaces: (project.surfaces || []).map(surface => ({ id: surface.id, type: surface.type })),
         components: (project.components || []).map(component => ({
             instanceId: component.id,
             componentId: component.definitionId,
             name: getComponentDef(component.definitionId)?.name || component.definitionId,
-            placement: component.placement,
-            generated: component.properties?.provenance?.kind === 'generated',
+            onBreadboard: component.placement?.type === 'surface',
+            generated: component.properties?.provenance?.kind === 'generated' || undefined,
         })),
-        wires: (project.wires || []).map(wire => ({
-            wireId: wire.id,
-            from: wire.from,
-            to: wire.to,
-            generated: Boolean(wire.properties?.generated),
-        })),
+        connectedPins: circuitPinMap(project),
+        wireCount: (project.wires || []).length,
     };
 }
 
@@ -227,9 +220,13 @@ function compactPin(pin, usage = []) {
     return result;
 }
 
-function tool(name, description, parameters, { mutating = false, alwaysConfirm = false, execute }) {
-    return { name, description, parameters, mutating, alwaysConfirm, execute };
+// group says which requests need the tool: 'circuit' tools are left out of a code-only request,
+// and 'any' tools are always sent (see toolDefinitions and requestIntent in context.js).
+function tool(name, description, parameters, { mutating = false, alwaysConfirm = false, noApproval = false, group = 'circuit', execute }) {
+    return { name, description, parameters, mutating, alwaysConfirm, noApproval, group, execute };
 }
+
+const MAX_SKETCH_CHARS = 20000;
 
 export function createEleraToolRegistry(store) {
     if (!store?.project || typeof store.transaction !== 'function') {
@@ -293,9 +290,50 @@ export function createEleraToolRegistry(store) {
             'Read the current semantic circuit, including exact component instance IDs, placements, wires, and validation summary.', {
                 type: 'object', properties: {}, additionalProperties: false,
             }, {
+                group: 'any',
                 execute(args) {
                     objectArgs(args, 'inspect_circuit');
                     return { circuit: compactProject(store.project), validation: summarizeValidation(store.project) };
+                },
+            }),
+        tool('read_sketch',
+            'Read the Arduino sketch that is in the Code tab now.', {
+                type: 'object', properties: {}, additionalProperties: false,
+            }, {
+                group: 'code',
+                execute(args) {
+                    objectArgs(args, 'read_sketch');
+                    const board = sketchBoard(store.project);
+                    return { board: board ? getComponentDef(board.definitionId)?.name || board.definitionId : 'none', code: currentSketch(store.project) };
+                },
+            }),
+        tool('write_sketch',
+            'Put a complete Arduino sketch into the Code tab, replacing the code there. Use this for every code request instead of pasting code in your reply. Take pin numbers from the connected pins in the project context.', {
+                type: 'object',
+                properties: {
+                    code: { type: 'string', description: 'The whole sketch, with setup() and loop().' },
+                    summary: { type: 'string', description: 'One short sentence for the student on what the code does.' },
+                },
+                required: ['code', 'summary'], additionalProperties: false,
+            }, {
+                mutating: true,
+                noApproval: true,
+                group: 'code',
+                execute(args) {
+                    const input = objectArgs(args, 'write_sketch');
+                    const code = String(input.code || '').replace(/\r\n/g, '\n').trim();
+                    if (!code) throw new TypeError('code must contain the sketch.');
+                    if (code.length > MAX_SKETCH_CHARS) throw new TypeError(`The sketch is longer than ${MAX_SKETCH_CHARS} characters.`);
+                    const previousCode = store.project.properties?.sketch ?? null;
+                    if (typeof store.setSketch !== 'function') throw new TypeError('This project cannot hold code.');
+                    store.setSketch(`${code}\n`);
+                    return {
+                        status: 'success',
+                        message: 'The sketch is in the Code tab. Do not repeat the code in your reply.',
+                        lines: code.split('\n').length,
+                        // The chat panel uses this for its Undo button; it is not sent to the model.
+                        ui: { previousCode, summary: String(input.summary || '').trim() },
+                    };
                 },
             }),
         tool('find_compatible_pins',
@@ -583,8 +621,9 @@ export function createEleraToolRegistry(store) {
     return new Map(tools.map(entry => [entry.name, entry]));
 }
 
-export function toolDefinitions(registry) {
-    return [...registry.values()].map(entry => ({
+/** Tool definitions for the provider. intent 'code' keeps only the code tools and 'any' tools. */
+export function toolDefinitions(registry, intent = 'both') {
+    return [...registry.values()].filter(entry => intent !== 'code' || entry.group !== 'circuit').map(entry => ({
         type: 'function',
         function: {
             name: entry.name,

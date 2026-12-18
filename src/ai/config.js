@@ -3,15 +3,16 @@ export const AI_KEY_SESSION_STORAGE_KEY = 'elera_ai_api_key';
 export const MIN_AI_TOOL_ROUNDS = 5;
 export const MAX_AI_TOOL_ROUNDS = 50;
 
-// The free built-in model: the site's own Worker (worker/index.js) relays it to Groq, so
-// students need no key. VITE_FREE_AI_URL points elsewhere, for example during `npm run dev`.
+// The free built-in model: the site's own Worker (worker/index.js) relays it to Gemini, with
+// Groq as a fallback, so students need no key. VITE_FREE_AI_URL points elsewhere, for example during `npm run dev`.
 export const FREE_AI_BASE_URL = (() => {
     const configured = import.meta.env?.VITE_FREE_AI_URL || globalThis.process?.env?.VITE_FREE_AI_URL;
     if (configured) return String(configured).replace(/\/+$/, '');
     const origin = globalThis.location?.origin;
     return origin && /^https?:/.test(origin) ? `${origin}/api/ai` : '';
 })();
-export const AI_SETTINGS_VERSION = 2;
+// 3: the free model moved from Groq to Gemini, so saved free-model choices reset to the new default.
+export const AI_SETTINGS_VERSION = 3;
 
 export const AI_PROVIDERS = Object.freeze({
     free: Object.freeze({
@@ -19,7 +20,8 @@ export const AI_PROVIDERS = Object.freeze({
         label: 'Free built-in model (no key needed)',
         shortLabel: 'Free model',
         baseUrl: FREE_AI_BASE_URL,
-        models: ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
+        // Keep in step with FREE_AI_MODELS in worker/index.js.
+        models: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'],
         keyless: true,
     }),
     deepseek: Object.freeze({
@@ -141,8 +143,11 @@ export function loadAiSettings({ local = globalThis.localStorage, session = glob
     // Settings saved before the free model existed defaulted to a provider that needs a key.
     // Move them to the free model unless this tab already has a key for that provider.
     const tabKey = storageValue(session, AI_KEY_SESSION_STORAGE_KEY) || migratedKey;
-    if ((persisted.settingsVersion || 1) < AI_SETTINGS_VERSION && !tabKey) {
+    const savedVersion = persisted.settingsVersion || 1;
+    if (savedVersion < 2 && !tabKey) {
         persisted = { ...persisted, provider: 'free', model: AI_PROVIDERS.free.models[0], baseUrl: '' };
+    } else if (savedVersion < AI_SETTINGS_VERSION && persisted.provider === 'free') {
+        persisted = { ...persisted, model: AI_PROVIDERS.free.models[0] };
     }
 
     return normalizeAiSettings({ ...persisted, apiKey: tabKey });

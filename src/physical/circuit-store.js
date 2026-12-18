@@ -239,6 +239,8 @@ export class PhysicalCircuitStore extends EventTarget {
             else project.properties.sketch = code;
         }
         this.save();
+        // The code panel listens, so code written elsewhere (the AI, an Undo) shows in the editor.
+        this.dispatchEvent(new CustomEvent('sketch-change', { detail: { sketch: code } }));
     }
 
     exportProject() {

@@ -7,6 +7,7 @@ import { boardProfile, pinNumberHint, SIMULATED_BOARDS } from '../simulation/sim
 import { createCircuitSimulation } from '../simulation/circuit-io.js';
 import { compileServerUrl, compileSketch, starterSketch } from '../simulation/compile.js';
 import { writeSketch } from '../simulation/sketch-writer.js';
+import { isWholeSketch } from '../ai/message-format.js';
 import { faIcon } from '../utils/fa-icons.js';
 import { confirmDialog } from './app-dialogs.js';
 
@@ -63,6 +64,7 @@ class CodePanel extends LitElement {
         .hint { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
         .notice { margin: 0; padding: 9px 10px; border: 1px solid var(--accent); border-radius: 4px; font-size: 12px; line-height: 1.5; }
 
+        .ai-fix { margin-bottom: 8px; color: var(--ink); background: var(--accent); border-color: var(--accent); }
         .problems { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
         .problems li { padding: 9px 10px; border: 1px solid var(--accent-ics); border-radius: 4px; font-size: 12px; line-height: 1.5; }
         .problems button { height: 22px; padding: 0 7px; margin-bottom: 5px; color: var(--accent-ics); border-color: var(--accent-ics); }
@@ -113,6 +115,9 @@ class CodePanel extends LitElement {
             this._syncFromProject();
             if (this._status === 'running') this._rewire();
         };
+        // Code written outside the editor (the AI, its Undo button) shows up here at once.
+        this._sketchHandler = () => this._syncFromProject();
+        this._editorReady = new Promise(resolve => { this._resolveEditorReady = resolve; });
         this._inputHandler = event => {
             const { componentId, value, toggle } = event.detail || {};
             this._setValue(componentId, toggle ? (this._values[componentId] ? 0 : 1) : value);
@@ -122,6 +127,7 @@ class CodePanel extends LitElement {
     connectedCallback() {
         super.connectedCallback();
         this.store.addEventListener('change', this._storeHandler);
+        this.store.addEventListener('sketch-change', this._sketchHandler);
         // A free compile server sleeps when idle; start waking it before Run is pressed.
         if (compileServerUrl()) fetch(`${compileServerUrl()}/health`).catch(() => {});
         window.addEventListener('elera-simulation-input', this._inputHandler);
@@ -131,6 +137,7 @@ class CodePanel extends LitElement {
         super.disconnectedCallback();
         this._stop();
         this.store.removeEventListener('change', this._storeHandler);
+        this.store.removeEventListener('sketch-change', this._sketchHandler);
         window.removeEventListener('elera-simulation-input', this._inputHandler);
         this._view?.destroy();
         this._audio?.close();
@@ -181,6 +188,7 @@ class CodePanel extends LitElement {
                 if (update.docChanged) this._saveSketch();
             })],
         });
+        this._resolveEditorReady();
     }
 
     updated(changed) {
@@ -336,6 +344,41 @@ class CodePanel extends LitElement {
         this._syncFromProject();
     }
 
+    /**
+     * Code from the AI chat: a whole sketch replaces the code, a snippet goes in at the cursor.
+     * Either way it is one editor change, so Ctrl+Z takes it back.
+     */
+    async insertCode(code) {
+        await this._editorReady;
+        if (!this._view || !code) return;
+        const text = String(code).replace(/\r\n/g, '\n');
+        const whole = isWholeSketch(text);
+        if (whole) {
+            this._view.dispatch({ changes: { from: 0, to: this._view.state.doc.length, insert: `${text.trim()}\n` } });
+        } else {
+            const { from, to } = this._view.state.selection.main;
+            const insert = text.endsWith('\n') ? text : `${text}\n`;
+            this._view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true });
+        }
+        this._notice = whole ? 'The sketch from the AI chat replaced your code. Press Ctrl+Z to undo.' : '';
+        this._view.focus();
+    }
+
+    // The Code tab's AI buttons: the chat panel opens and the same assistant answers.
+    _askAi(prompt, display) {
+        window.dispatchEvent(new CustomEvent('elera-ai-ask', { detail: { prompt, display, intent: 'code' } }));
+    }
+
+    _fixWithAi() {
+        const problems = this._problems.map(problem => `- ${problem.line ? `Line ${problem.line}: ` : ''}${problem.detail || problem.message}`).join('\n');
+        this._askAi(`My sketch does not compile. Fix it with write_sketch and tell me in one or two sentences what was wrong.\nCompiler errors:\n${problems}`,
+            `Fix my code: ${this._problems.length === 1 ? 'one compile error' : `${this._problems.length} compile errors`}`);
+    }
+
+    _explainWithAi() {
+        this._askAi('Explain the sketch in the Code tab for a beginner: what it does, then each section in a short list. Do not change the code.', 'Explain my code');
+    }
+
     _goToLine(lineNumber) {
         if (!this._view || !lineNumber) return;
         const line = this._view.state.doc.line(Math.min(lineNumber, this._view.state.doc.lines));
@@ -381,6 +424,7 @@ class CodePanel extends LitElement {
                 ${building ? html`<span class="state" role="status">Building<span class="long">&nbsp;your code</span>…</span>` : ''}
                 <span class="spacer"></span>
                 <button @click=${this._writeFromCircuit} title="Write code that matches the parts and wires on the canvas">${faIcon('wand')} <span>Write code<span class="long"> for my circuit</span></span></button>
+                <button @click=${this._explainWithAi} title="Ask Elera AI to explain this code">${faIcon('wand')} <span>Explain</span></button>
                 <button @click=${this._restoreStarter} title="Replace the code with the starter code">${faIcon('rotateLeft')} <span>Starter<span class="long"> code</span></span></button>
                 ${running
                     ? html`<button @click=${this._stop}><span class="stop-mark"></span> Stop</button>`
@@ -394,6 +438,7 @@ class CodePanel extends LitElement {
                     ${this._problems.length ? html`
                         <section>
                             <h3>${this._problems.length === 1 ? 'One thing to fix' : `${this._problems.length} things to fix`}</h3>
+                            <button class="ai-fix" @click=${this._fixWithAi} title="Ask Elera AI to fix the code">${faIcon('wand')} Fix with AI</button>
                             <ul class="problems" role="alert">
                                 ${this._problems.map(problem => html`<li>
                                     ${problem.line ? html`<button @click=${() => this._goToLine(problem.line)}>Line ${problem.line}</button><br />` : ''}
