@@ -377,9 +377,9 @@ test('system prompt omits the full catalog and instructs one batched component l
     assert.doesNotMatch(prompt, /arduino-mega/);
     assert.doesNotMatch(prompt, /Current Elera project context/);
     assert.match(prompt, /one list_available_components call using its queries array/);
-    assert.match(prompt, /Never call it once per component/);
+    assert.match(prompt, /never call it once per component/i);
     assert.match(projectContext, /Current Elera project context/);
-    assert.match(projectContext, /"components":\[\]/);
+    assert.match(projectContext, /Parts: none/);
 });
 
 test('AI-selected semantic connections survive layout and route-only cleanup unchanged', async () => {
@@ -694,4 +694,50 @@ test('agent aggregates provider usage from tool-only and final response rounds',
     assert.equal(result.usage.inputTokens, 140);
     assert.equal(result.usage.cachedInputTokens, 90);
     assert.equal(result.usage.outputTokens, 15);
+});
+
+test('a code request sends a short pin map, the sketch and only the code tools', async () => {
+    const { getLesson } = await import('../src/lessons/catalog.js');
+    const store = emptyStore();
+    store.importProject(getLesson('traffic-light').build());
+    const sent = [];
+    const request = async (_settings, options) => {
+        sent.push(options);
+        return { message: { role: 'assistant', content: 'It cycles red, yellow and green.' } };
+    };
+    const agent = new EleraAiAgent({ store, settings: { provider: 'free' }, request });
+    await agent.run('Explain my code');
+    await agent.run('Build a buzzer on pin 8');
+
+    const [code, circuit] = sent;
+    const names = options => options.tools.map(tool => tool.function.name);
+    assert.ok(names(code).includes('write_sketch'));
+    assert.ok(!names(code).includes('place_components'), 'a code request gets no circuit-building tools');
+    assert.ok(names(circuit).includes('place_components'));
+    const context = code.messages.find(message => /^Current Elera project context/.test(message.content)).content;
+    assert.match(context, /uno = Arduino Uno/);
+    assert.match(context, /Sketch in the Code tab now/);
+    assert.doesNotMatch(context, /bindings|surfaceId/, 'no raw placement JSON');
+    assert.equal(circuit.messages.filter(message => /^Current Elera project context/.test(message.content)).length, 1, 'only the newest snapshot is sent');
+});
+
+test('write_sketch puts the code in the project and keeps the Undo copy out of the model reply', async () => {
+    const store = emptyStore();
+    let round = 0;
+    const sent = [];
+    const request = async (_settings, options) => {
+        sent.push(options.messages);
+        round++;
+        return round === 1
+            ? { message: { role: 'assistant', content: null, tool_calls: [{ id: 'w1', type: 'function', function: { name: 'write_sketch', arguments: JSON.stringify({ code: 'void setup() {}\nvoid loop() {}', summary: 'Empty sketch.' }) } }] } }
+            : { message: { role: 'assistant', content: 'Done.' } };
+    };
+    const events = [];
+    const agent = new EleraAiAgent({ store, settings: { provider: 'free', actionMode: 'ask-before-apply' }, request, onEvent: event => events.push(event) });
+    await agent.run('Write the code', { intent: 'code' });
+    assert.equal(store.project.properties.sketch, 'void setup() {}\nvoid loop() {}\n');
+    assert.equal(events.find(event => event.type === 'tool-result').result.ui.summary, 'Empty sketch.');
+    const toolMessage = sent[1].find(message => message.role === 'tool');
+    assert.doesNotMatch(toolMessage.content, /previousCode|"ui"/);
+    assert.ok(!events.some(event => event.type === 'tool-call' && event.status === 'pending'), 'no approval needed: the chat offers Undo');
 });

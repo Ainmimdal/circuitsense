@@ -2,7 +2,7 @@
 import { LitElement, html, css } from 'lit';
 import { EleraAiAgent } from '../ai/agent.js';
 import { loadAiSettings, providerDefinition } from '../ai/config.js';
-import { splitFencedCode, toolDisplayName } from '../ai/message-format.js';
+import { highlightCode, isWholeSketch, parseInline, parseMarkdownBlocks, splitFencedCode, toolDisplayName } from '../ai/message-format.js';
 import { physicalCircuitStore } from '../physical/circuit-store.js';
 import { faIcon } from '../utils/fa-icons.js';
 
@@ -389,6 +389,42 @@ class AiAssistant extends LitElement {
       white-space: pre;
     }
 
+    /* Markdown replies */
+    .msg-bot.md { white-space: normal; }
+    .msg-bot.md p { margin: 0 0 8px; }
+    .msg-bot.md p:last-child { margin-bottom: 0; }
+    .msg-bot.md h4 { margin: 10px 0 6px; font-size: 12.5px; color: #fafafa; }
+    .msg-bot.md ul, .msg-bot.md ol { margin: 0 0 8px; padding-left: 20px; }
+    .msg-bot.md li { margin: 2px 0; }
+    .msg-bot.md code.inline {
+      padding: 1px 5px; border-radius: 4px; background: #27272a; color: #e4e4e7;
+      font: 11px var(--font-tech, '0xProto', monospace);
+    }
+    .code-header .spacer { flex: 1; }
+    .code-header button, .sketch-card button {
+      height: 24px; padding: 0 8px; display: inline-flex; align-items: center; gap: 5px;
+      border: 1px solid #3f3f46; border-radius: 4px; color: #e4e4e7; background: transparent;
+      font: 600 10.5px var(--font-ui, 'Public Sans', sans-serif); cursor: pointer;
+    }
+    .code-header button:hover, .sketch-card button:hover { background: #27272a; }
+    .code-header button .fa-icon, .sketch-card button .fa-icon { width: 11px; height: 11px; }
+    .code-content .tok-comment { color: #71717a; font-style: italic; }
+    .code-content .tok-string { color: #c3e88d; }
+    .code-content .tok-number { color: #f78c6c; }
+    .code-content .tok-keyword { color: #c792ea; }
+    .code-content .tok-function { color: #82aaff; }
+    .code-content { color: #d4d4d8; }
+
+    /* Code written into the Code tab */
+    .sketch-card {
+      display: grid; gap: 8px; padding: 10px 12px;
+      border: 1px solid var(--accent, #22c55e); border-radius: 8px; background: #0c0c0e;
+      color: #e4e4e7; font-size: 12px; line-height: 1.5;
+    }
+    .sketch-card strong { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+    .sketch-card .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .sketch-card .muted { color: #a1a1aa; }
+
     /* Thinking indicator */
     .thinking {
       display: flex;
@@ -599,6 +635,8 @@ class AiAssistant extends LitElement {
         };
         this._abortController = null;
         this._approvalResolvers = new Map();
+        // The Code tab's AI buttons ("Fix with AI", "Explain") send their request here, so there is one assistant.
+        this._askHandler = event => this._ask(event.detail || {});
         this._settingsUpdatedHandler = () => {
             this._settings = loadAiSettings();
             this._agent.updateSettings(this._settings);
@@ -614,6 +652,7 @@ class AiAssistant extends LitElement {
     connectedCallback() {
         super.connectedCallback();
         window.addEventListener('elera-ai-settings-updated', this._settingsUpdatedHandler);
+        window.addEventListener('elera-ai-ask', this._askHandler);
     }
 
     disconnectedCallback() {
@@ -621,6 +660,7 @@ class AiAssistant extends LitElement {
         for (const resolve of this._approvalResolvers.values()) resolve(false);
         this._approvalResolvers.clear();
         window.removeEventListener('elera-ai-settings-updated', this._settingsUpdatedHandler);
+        window.removeEventListener('elera-ai-ask', this._askHandler);
         super.disconnectedCallback();
     }
 
@@ -702,21 +742,31 @@ class AiAssistant extends LitElement {
         this.requestUpdate();
     }
 
-    async _send(event = null) {
+    async _ask({ prompt, display, intent } = {}) {
+        if (!prompt) return;
+        if (!this._open) this.toggle();
+        if (this._running) {
+            this._messages = [...this._withoutThinking(), { type: 'error', text: 'Elera AI is still working on your last request. Try again when it finishes.' }];
+            return;
+        }
+        await this._send(null, { prompt, display, intent });
+    }
+
+    async _send(event = null, request = null) {
         event?.preventDefault?.();
         if (this._running) return;
-        const prompt = this._draft.trim();
+        const prompt = (request?.prompt || this._draft).trim();
         if (!prompt) return;
         this._settings = loadAiSettings();
         this._agent.updateSettings(this._settings);
-        this._messages = [...this._withoutThinking(), { type: 'user', text: prompt }];
-        this._draft = '';
+        this._messages = [...this._withoutThinking(), { type: 'user', text: request?.display || prompt }];
+        if (!request) this._draft = '';
         this._running = true;
         this._abortController = new AbortController();
         await this.updateComplete;
         this._scrollBottom();
         try {
-            await this._agent.run(prompt, { signal: this._abortController.signal });
+            await this._agent.run(prompt, { signal: this._abortController.signal, intent: request?.intent });
         } catch (error) {
             if (error?.name !== 'AbortError') {
                 this._messages = [...this._withoutThinking(), { type: 'error', text: error?.message || String(error) }];
@@ -755,6 +805,87 @@ class AiAssistant extends LitElement {
         if (value >= 1000000) return `${(value / 1000000).toFixed(1)}m`;
         if (value >= 1000) return `${(value / 1000).toFixed(1)}k`;
         return String(value || 0);
+    }
+
+    async _copy(text, button) {
+        try {
+            await navigator.clipboard.writeText(text);
+            if (button) {
+                const label = button.querySelector('.label');
+                if (label) {
+                    label.textContent = 'Copied';
+                    setTimeout(() => { label.textContent = 'Copy'; }, 1500);
+                }
+            }
+        } catch {
+            // Clipboard blocked (for example on plain http); the code is still selectable.
+        }
+    }
+
+    _openCode() {
+        window.dispatchEvent(new CustomEvent('elera-open-code'));
+    }
+
+    _insertCode(code) {
+        window.dispatchEvent(new CustomEvent('elera-code-insert', { detail: { code } }));
+    }
+
+    _undoSketch(message) {
+        physicalCircuitStore.setSketch(message.result?.ui?.previousCode ?? null);
+        this._messages = this._messages.map(item => item === message ? { ...item, undone: true } : item);
+    }
+
+    _renderInline(text) {
+        return parseInline(text).map(part => {
+            if (part.type === 'bold') return html`<strong>${part.text}</strong>`;
+            if (part.type === 'italic') return html`<em>${part.text}</em>`;
+            if (part.type === 'code') return html`<code class="inline">${part.text}</code>`;
+            return part.text;
+        });
+    }
+
+    _renderMarkdown(text) {
+        return parseMarkdownBlocks(text).map(block => {
+            if (block.type === 'heading') return html`<h4>${this._renderInline(block.text)}</h4>`;
+            if (block.type === 'list') {
+                const items = block.items.map(item => html`<li>${this._renderInline(item)}</li>`);
+                return block.ordered ? html`<ol>${items}</ol>` : html`<ul>${items}</ul>`;
+            }
+            return html`<p>${this._renderInline(block.text)}</p>`;
+        });
+    }
+
+    _renderCodeBlock(part) {
+        const whole = isWholeSketch(part.text);
+        return html`<div class="code-block">
+            <div class="code-header">${faIcon('fileLines')} ${part.lang || 'Code'}
+                <span class="spacer"></span>
+                <button title="Copy this code" @click=${event => this._copy(part.text, event.currentTarget)}>${faIcon('copy')}<span class="label">Copy</span></button>
+                <button title=${whole ? 'Replace the code in the Code tab with this sketch' : 'Insert this code where the cursor is in the Code tab'}
+                    @click=${() => this._insertCode(part.text)}>${faIcon('arrowRight')}${whole ? 'Use in Code tab' : 'Insert'}</button>
+            </div>
+            <div class="code-content">${highlightCode(part.text).map(token => token.type === 'text'
+                ? token.text
+                : html`<span class="tok-${token.type}">${token.text}</span>`)}</div>
+        </div>`;
+    }
+
+    _renderSketchCard(m) {
+        const done = m.status === 'done';
+        const summary = m.result?.ui?.summary || m.args?.summary || '';
+        if (!done) {
+            return html`<div class="sketch-card"><strong>${faIcon('fileLines')} ${m.status === 'error' ? 'Could not write the code' : 'Writing code…'}</strong>
+                ${m.status === 'error' && m.result?.error ? html`<span class="muted">${m.result.error}</span>` : ''}</div>`;
+        }
+        return html`<div class="sketch-card">
+            <strong>${faIcon('fileLines')} ${m.undone ? 'Code change undone' : 'Code written to the Code tab'}</strong>
+            ${summary && !m.undone ? html`<span>${summary}</span>` : ''}
+            <span class="muted">${m.result?.lines ? `${m.result.lines} lines.` : ''} Press Run in the Code tab to try it.</span>
+            <div class="actions">
+                <button @click=${this._openCode}>${faIcon('fileLines')} Open in Code</button>
+                ${m.undone ? '' : html`<button @click=${() => this._undoSketch(m)}>${faIcon('rotateLeft')} Undo</button>`}
+            </div>
+        </div>`;
     }
 
     _renderToolCallBody(args) {
@@ -837,9 +968,9 @@ class AiAssistant extends LitElement {
             case 'user':
                 return html`<div class="msg-user">${m.text}</div>`;
             case 'bot':
-                return html`<div class="msg-bot">${splitFencedCode(m.text).map(part => part.type === 'code'
-                    ? html`<div class="code-block"><div class="code-header">${faIcon('fileLines')} ${part.lang || 'Code'}</div><div class="code-content">${part.text}</div></div>`
-                    : part.text)}</div>`;
+                return html`<div class="msg-bot md">${splitFencedCode(m.text).map(part => part.type === 'code'
+                    ? this._renderCodeBlock(part)
+                    : this._renderMarkdown(part.text))}</div>`;
             case 'error':
                 return html`<div class="msg-error">${m.text}</div>`;
             case 'thinking':
@@ -849,6 +980,7 @@ class AiAssistant extends LitElement {
             <span class="label">${m.text || 'Thinking...'}</span>
           </div>`;
             case 'toolcall':
+                if (m.label === 'write_sketch') return this._renderSketchCard(m);
                 return html`
           <details class="toolcall" ?open=${m.status === 'pending' || m.status === 'running'}>
             <summary class="toolcall-header" title="Show or hide function call details">

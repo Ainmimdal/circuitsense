@@ -335,6 +335,9 @@ class CircuitApp extends LitElement {
         this._guideProjectHandler = event => this._startGuide({ target: event.detail.project, name: event.detail.name });
         this._builderComponentId = null;
         this._aiSettingsHandler = () => this._openLogin('keys');
+        // The AI chat's "Open in Code" and "Insert" buttons.
+        this._openCodeHandler = () => { if (!this._codeOpen) this._toggleCode(); };
+        this._codeInsertHandler = event => this._insertCode(event.detail?.code);
         this._settingsHandler = () => {
             this._manualWireMode = physicalCircuitStore.manualWireMode;
             this._manualWireSnap = physicalCircuitStore.manualWireSnap;
@@ -346,6 +349,8 @@ class CircuitApp extends LitElement {
         physicalCircuitStore.addEventListener('settings-change', this._settingsHandler);
         window.addEventListener('elera-open-ai-settings', this._aiSettingsHandler);
         window.addEventListener('elera-guide-project', this._guideProjectHandler);
+        window.addEventListener('elera-open-code', this._openCodeHandler);
+        window.addEventListener('elera-code-insert', this._codeInsertHandler);
         accountService.addEventListener('change', this._accountHandler);
         projectLibrary.addEventListener('change', this._libraryHandler);
         accountService.init().then(this._accountHandler);
@@ -442,6 +447,8 @@ class CircuitApp extends LitElement {
         physicalCircuitStore.removeEventListener('settings-change', this._settingsHandler);
         window.removeEventListener('elera-open-ai-settings', this._aiSettingsHandler);
         window.removeEventListener('elera-guide-project', this._guideProjectHandler);
+        window.removeEventListener('elera-open-code', this._openCodeHandler);
+        window.removeEventListener('elera-code-insert', this._codeInsertHandler);
         accountService.removeEventListener('change', this._accountHandler);
         projectLibrary.removeEventListener('change', this._libraryHandler);
     }
@@ -534,10 +541,8 @@ class CircuitApp extends LitElement {
 
     _toggleAi() {
         const panel = this.shadowRoot.querySelector('ai-assistant');
-        if (panel) {
-            panel.toggle();
-            this._aiOpen = !this._aiOpen;
-        }
+        // The panel reports its new state with panel-toggle, which keeps _aiOpen in step.
+        if (panel) panel.toggle();
     }
 
     _exportProject() {
@@ -678,6 +683,15 @@ class CircuitApp extends LitElement {
         if (this._codeOpen) import('./components/code-panel.js');
         // The canvas gets shorter, so bring the whole circuit back into view.
         if (this._codeOpen) this._fitCircuit();
+    }
+
+    // Opens the code panel if needed, then hands it the code from the AI chat.
+    async _insertCode(code) {
+        if (!code) return;
+        if (!this._codeOpen) this._toggleCode();
+        await customElements.whenDefined('code-panel');
+        await this.updateComplete;
+        await this.shadowRoot.querySelector('code-panel')?.insertCode(code);
     }
 
     _fitCircuit() {
@@ -893,7 +907,7 @@ class CircuitApp extends LitElement {
       <lessons-modal .open=${this._lessonsOpen} .completed=${this._completedLessons}
         .canGuideCurrent=${physicalCircuitStore.project.components.length > 0}
         @close=${() => { this._lessonsOpen = false; }} @start-lesson=${this._onStartLesson}></lessons-modal>
-      <ai-assistant @open-ai-settings=${this._openAiSettings}></ai-assistant>
+      <ai-assistant @open-ai-settings=${this._openAiSettings} @panel-toggle=${event => { this._aiOpen = Boolean(event.detail?.open); }}></ai-assistant>
       <projects-modal></projects-modal>
       <login-modal
         .open=${this._loginOpen}

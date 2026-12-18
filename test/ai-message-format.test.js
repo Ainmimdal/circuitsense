@@ -34,3 +34,27 @@ test('tool ids read as plain words', () => {
     assert.equal(toolDisplayName('validate_circuit'), 'Validate circuit');
     assert.equal(toolDisplayName(''), 'Tool');
 });
+
+test('replies render as Markdown blocks with inline bold and code', async () => {
+    const { parseMarkdownBlocks, parseInline } = await import('../src/ai/message-format.js');
+    const blocks = parseMarkdownBlocks('## Wiring\nThe LED goes on **pin 9**.\n\n- Long leg to `D9`\n- Short leg to GND\n\n1. Upload\n2. Watch');
+    assert.deepEqual(blocks.map(block => block.type), ['heading', 'paragraph', 'list', 'list']);
+    assert.equal(blocks[2].ordered, false);
+    assert.deepEqual(blocks[3].items, ['Upload', 'Watch']);
+    assert.deepEqual(parseInline('on **pin 9** via `D9`'), [
+        { type: 'text', text: 'on ' }, { type: 'bold', text: 'pin 9' }, { type: 'text', text: ' via ' }, { type: 'code', text: 'D9' },
+    ]);
+});
+
+test('Arduino code is split into coloured tokens and whole sketches are recognised', async () => {
+    const { highlightCode, isWholeSketch } = await import('../src/ai/message-format.js');
+    const tokens = highlightCode('// blink\nconst int LED = 9; // pin\nvoid setup() { pinMode(LED, OUTPUT); Serial.print("hi"); }');
+    assert.equal(tokens.map(token => token.text).join(''), '// blink\nconst int LED = 9; // pin\nvoid setup() { pinMode(LED, OUTPUT); Serial.print("hi"); }');
+    assert.deepEqual(tokens.filter(token => token.type === 'comment').map(token => token.text), ['// blink', '// pin']);
+    assert.ok(tokens.some(token => token.type === 'keyword' && token.text === 'const'));
+    assert.ok(tokens.some(token => token.type === 'number' && token.text === '9'));
+    assert.ok(tokens.some(token => token.type === 'function' && token.text === 'pinMode'));
+    assert.ok(tokens.some(token => token.type === 'string' && token.text === '"hi"'));
+    assert.equal(isWholeSketch('void setup() {}\nvoid loop() {}'), true);
+    assert.equal(isWholeSketch('digitalWrite(9, HIGH);'), false);
+});
