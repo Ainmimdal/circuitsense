@@ -24,6 +24,7 @@ import { editableWirePoints, insertWireWaypoint, moveWireRouteEndpoints, moveWir
 import { inspectNetAt, inspectWireNet, NET_HOVER_DELAY_MS, resolveNetFocus } from '../physical/net-inspector.js';
 import { lessonBounds } from '../physical/lessons.js';
 import { faIcon } from '../utils/fa-icons.js';
+import { firstRunHint, LIBRARY_RAIL_MEDIA } from '../core/first-run-hint.js';
 
 const CAMERA = Object.freeze({ pixelsPerMillimetre: 5.2, minZoom: 0.42, maxZoom: 2.5 });
 const CSS_PIXELS_PER_INCH = 96;
@@ -487,7 +488,7 @@ class CircuitCanvas extends LitElement {
         this.camera = { pixelsPerMillimetre: CAMERA.pixelsPerMillimetre, zoom: 1, panX: 36, panY: 28 };
         this._zoomLabel = '100%';
         this._hintsOpen = window.innerWidth > 900;
-        this._status = 'Drag a component onto the canvas to begin';
+        this._status = firstRunHint(window.matchMedia?.(LIBRARY_RAIL_MEDIA).matches);
         this._hoveredHole = null;
         this._hoveredTerminalRef = null;
         this._hoveredPinView = null;
