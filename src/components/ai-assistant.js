@@ -5,6 +5,7 @@ import { loadAiSettings, providerDefinition } from '../ai/config.js';
 import { highlightCode, isWholeSketch, parseInline, parseMarkdownBlocks, splitFencedCode, toolDisplayName } from '../ai/message-format.js';
 import { physicalCircuitStore } from '../physical/circuit-store.js';
 import { faIcon } from '../utils/fa-icons.js';
+import { logActivity } from '../persistence/activity-log.js';
 
 const DEMO_PROMPT = 'Build me an LED blink circuit with a push button to toggle it on and off';
 
@@ -742,6 +743,7 @@ class AiAssistant extends LitElement {
         const resolve = this._approvalResolvers.get(callId);
         if (!resolve) return;
         this._approvalResolvers.delete(callId);
+        logActivity(approved ? 'ai_change_applied' : 'ai_change_rejected', { tool: this._messages.find(message => message.callId === callId)?.label || null });
         resolve(approved);
         this.requestUpdate();
     }
@@ -767,11 +769,15 @@ class AiAssistant extends LitElement {
         if (!request) this._draft = '';
         this._running = true;
         this._abortController = new AbortController();
+        const askedAt = Date.now();
+        logActivity('ai_request', { prompt, intent: request?.intent || null, provider: this._settings?.provider || null });
         await this.updateComplete;
         this._scrollBottom();
         try {
             await this._agent.run(prompt, { signal: this._abortController.signal, intent: request?.intent });
+            logActivity('ai_reply', { seconds: Math.round((Date.now() - askedAt) / 100) / 10 });
         } catch (error) {
+            logActivity(error?.name === 'AbortError' ? 'ai_cancelled' : 'ai_error', { message: error?.message || String(error), code: error?.code || null });
             if (error?.name !== 'AbortError') {
                 this._messages = [...this._withoutThinking(), { type: 'error', text: error?.message || String(error) }];
                 if (error?.code === 'MISSING_API_KEY') this._openSettings();

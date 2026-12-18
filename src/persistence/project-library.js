@@ -10,6 +10,8 @@ import { createDefaultProjectStore, createMemoryProjectStore } from './local-pro
 
 export const LEGACY_NAMED_PROJECTS_STORAGE_KEY = 'elera_physical_named_projects_v1';
 export const CURRENT_PROJECT_STORAGE_KEY = 'elera_current_project_id';
+// 1 Dec 2026: older than anything a tester saves, so seeded copies never overwrite real work.
+export const STARTER_PROJECT_TIMESTAMP = Date.UTC(2026, 11, 1);
 
 function newProjectId() {
     if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
@@ -166,6 +168,33 @@ export class ProjectLibrary extends EventTarget {
         if (this.getCurrentProjectId() === id) this.setCurrentProjectId(null);
         this.#changed();
         return true;
+    }
+
+    // Adds starter projects ({ task, name, data }) that the current owner does
+    // not have yet, matched by data.properties.uatTask. They get an old
+    // timestamp, so a copy already in the account always wins a sync. Resolves
+    // to the number added.
+    async seedStarterProjects(seeds = []) {
+        await this.ready();
+        if (!seeds.length) return 0;
+        const have = new Set((await this.list()).map(record => record.data?.properties?.uatTask).filter(Boolean));
+        let added = 0;
+        for (const seed of seeds) {
+            if (have.has(seed.task)) continue;
+            await this.store.put({
+                id: this.createId(),
+                ownerId: this.userId || null,
+                name: seed.name,
+                data: structuredClone(seed.data),
+                // Newest first in the list, so the first seed (Task 2) sits at the top.
+                updatedAt: STARTER_PROJECT_TIMESTAMP + seeds.length - seeds.indexOf(seed),
+                deletedAt: null,
+                dirty: true,
+            });
+            added += 1;
+        }
+        if (added) this.#changed();
+        return added;
     }
 
     getCurrentProjectId() {
