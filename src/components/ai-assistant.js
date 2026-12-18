@@ -115,6 +115,11 @@ class AiAssistant extends LitElement {
       gap: 10px;
     }
 
+    /* Messages keep their full height and the list scrolls. Without this a
+       long conversation squeezes each card, and on a phone the cut-off card
+       hid the Apply change and Reject buttons. */
+    .messages > * { flex-shrink: 0; }
+
     .messages::-webkit-scrollbar { width: 5px; }
     .messages::-webkit-scrollbar-thumb {
       background: #3f3f46;
@@ -347,7 +352,7 @@ class AiAssistant extends LitElement {
       overflow: auto;
     }
 
-    .approval-actions { display: flex; gap: 7px; padding: 0 12px 10px; }
+    .approval-actions { display: flex; gap: 7px; padding: 10px 12px 0; }
     .approval-actions button {
       height: 30px;
       padding: 0 10px;
@@ -1005,13 +1010,13 @@ class AiAssistant extends LitElement {
               <span class="fn-name" title=${`${m.label}()`}>${toolDisplayName(m.label)}</span>
               <span class="status ${m.status}">${this._statusLabel(m.status)}</span>
             </summary>
-            <div class="toolcall-body">${this._renderToolCallBody(m.args)}</div>
             ${m.status === 'pending' ? html`
               <div class="approval-actions">
                 <button class="approve" @click=${() => this._resolveApproval(m.callId, true)}>Apply change</button>
                 <button @click=${() => this._resolveApproval(m.callId, false)}>Reject</button>
               </div>
             ` : ''}
+            <div class="toolcall-body">${this._renderToolCallBody(m.args)}</div>
             ${m.result ? html`<div class="tool-result">${JSON.stringify(m.result, null, 2)}</div>` : ''}
           </details>`;
             default:
