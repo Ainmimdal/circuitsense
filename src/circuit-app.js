@@ -476,7 +476,7 @@ class CircuitApp extends LitElement {
             if (result.status !== 'success') showToast(`Auto Layout could not finish. ${describeAutomationFailure(result)}`, 'warning');
             else await physicalCircuitStore.whenRoutesSettled();
         } catch (error) {
-            console.error('[CircuitSense] Auto layout failed:', error);
+            console.error('[Elera] Auto layout failed:', error);
         } finally {
             this._layoutInProgress = false;
         }
