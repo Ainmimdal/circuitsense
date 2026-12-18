@@ -10,13 +10,14 @@ import { applyVisualProperties, createPartVisualElement } from '../core/visual-a
 import { getResistorPackageVisual } from './resistor-variant-elements.js';
 import { PhysicalCircuitStore, physicalCircuitStore } from '../physical/circuit-store.js';
 import { InteractionController } from '../editor/interaction-controller.js';
+import { pickHole } from '../editor/hole-picking.js';
 import { firstIsolatedMount } from '../physical/placement.js';
 import { normalizeSelectionRect, rectsIntersect, routeIntersectsRect } from '../editor/selection.js';
 import { addComponentCommand, addSurfaceCommand, deleteSelectionCommand, deleteSurfaceCommand, mountComponentCommand, moveSelectionCommand, rotateFreeComponentCommand, setComponentPropertyCommand } from '../physical/commands.js';
 import { createComponentInstance, componentPinRef, componentWorldTransform, resolveConnectionWorldPoint, surfaceHoleRef } from '../physical/model.js';
 import { calibrateFreeComponentFootprint, defaultFootprintForComponent, footprintsForComponent, getFootprintDefinition, getPhysicalComponentDefinition, projectFootprintPoint } from '../physical/footprints.js';
 import { BREADBOARD_COLORS, breadboardArtwork } from '../core/breadboard-artwork.js';
-import { createFullBreadboardSurface, createHalfBreadboardSurface, getSurfaceDefinition, holeWorldPosition, holesInElectricalGroup, nearestHole } from '../physical/breadboard.js';
+import { createFullBreadboardSurface, createHalfBreadboardSurface, getSurfaceDefinition, holeWorldPosition, holesInElectricalGroup } from '../physical/breadboard.js';
 import { applyTransform, screenToWorld } from '../physical/geometry.js';
 import { pinExitDirection } from '../physical/routing.js';
 import { editableWirePoints, insertWireWaypoint, moveWireRouteEndpoints, moveWireSegment, moveWireWaypoint, removeWireWaypoint, translateWireRoute } from '../physical/wire-edit.js';
@@ -26,10 +27,6 @@ import { faIcon } from '../utils/fa-icons.js';
 
 const CAMERA = Object.freeze({ pixelsPerMillimetre: 5.2, minZoom: 0.42, maxZoom: 2.5 });
 const CSS_PIXELS_PER_INCH = 96;
-// How close (mm) the pointer must be to a breadboard hole to wire it: a little
-// beyond the hole on open board, the hole itself where a part's artwork covers it.
-const HOLE_HOVER_DISTANCE = 1.18;
-const HOLE_UNDER_PART_DISTANCE = .9;
 const MILLIMETRES_PER_CSS_PIXEL = 25.4 / CSS_PIXELS_PER_INCH;
 Konva.dragButtons = [0];
 
@@ -985,7 +982,8 @@ class CircuitCanvas extends LitElement {
             });
             group.on('click tap', event => {
                 // A click on a hole bubbles to the stage, which starts or finishes the wire there.
-                if (!isPrimaryPointer(event) || this._hoveredHole) return;
+                // Look at the clicked point itself: a tap on a tablet has no hover before it.
+                if (!isPrimaryPointer(event) || pickHole(this.store.project, this._pointerWorld())) return;
                 event.cancelBubble = true;
                 this._clearItemSelection();
                 this._selectedSurfaceId = surface.id;
@@ -2176,9 +2174,9 @@ class CircuitCanvas extends LitElement {
             // Clicking one of them wires that hole (or the nearest free hole in
             // its strip) instead of selecting the part; Shift-click still selects.
             if (!event.evt?.shiftKey && !this._simulation && event.target?.hasName?.('component-body')) {
-                const hole = this._holeAt(this._pointerWorld(), HOLE_UNDER_PART_DISTANCE);
+                const hole = pickHole(this.store.project, this._pointerWorld(), { overPart: true });
                 if (hole) {
-                    this._activateTerminal(surfaceHoleRef(hole.surfaceId, hole.holeId));
+                    this._activateTerminal(hole);
                     return;
                 }
             }
@@ -2550,7 +2548,7 @@ class CircuitCanvas extends LitElement {
         }
         // Over a part, only the hole itself counts, so the part can still be grabbed between holes.
         const overPart = Boolean(event?.target?.hasName?.('component-body'));
-        const nextHover = this._holeAt(this._lastPointerWorld, overPart ? HOLE_UNDER_PART_DISTANCE : HOLE_HOVER_DISTANCE);
+        const nextHover = pickHole(this.store.project, this._lastPointerWorld, { overPart });
         const changed = JSON.stringify(nextHover) !== JSON.stringify(this._hoveredHole);
         this._hoveredHole = nextHover;
         if (changed && !this._hoveredTerminalRef) {
@@ -2561,16 +2559,6 @@ class CircuitCanvas extends LitElement {
         }
         if (changed || this.interaction.state.type === 'drawing-wire') this._renderInteractionLayer();
         this.stage.container().style.cursor = nextHover || this._hoveredTerminalRef ? 'crosshair' : '';
-    }
-
-    /** The breadboard hole at a world point, if any. */
-    _holeAt(world, maxDistance) {
-        // Later surfaces are drawn on top, so they win the hover like they win snapping.
-        for (const surface of [...this.store.project.surfaces].reverse()) {
-            const nearest = nearestHole(surface, world, { maxDistance });
-            if (nearest) return { surfaceId: surface.id, holeId: nearest.hole.id };
-        }
-        return null;
     }
 
     _onStageDown(event) {
@@ -2661,8 +2649,10 @@ class CircuitCanvas extends LitElement {
             return;
         }
         if (event.target?.hasName?.('semantic-terminal')) return;
-        if (this._hoveredHole) {
-            this._activateTerminal(surfaceHoleRef(this._hoveredHole.surfaceId, this._hoveredHole.holeId));
+        this._lastPointerWorld = this._pointerWorld();
+        const hole = pickHole(this.store.project, this._lastPointerWorld);
+        if (hole) {
+            this._activateTerminal(hole);
             return;
         }
         if (event.target === this.stage) {
