@@ -639,6 +639,25 @@ test('agent compacts older canonical turns into lightweight conversation memory'
     assert.match(agent.history.at(-1).content, /Conversation fact 19/);
 });
 
+test('agent sends the project context as plain message content, without its internal mark', async () => {
+    const store = emptyStore();
+    const sent = [];
+    const request = async (_settings, options) => {
+        sent.push(options.messages);
+        return { message: { role: 'assistant', content: 'Done.' } };
+    };
+    const agent = new EleraAiAgent({ store, settings: { provider: 'free' }, request });
+    await agent.run('Add an LED');
+    await agent.run('Now a button');
+
+    for (const messages of sent) {
+        assert.ok(messages.every(message => !('eleraContext' in message)), 'providers never see eleraContext');
+        assert.ok(messages.some(message => message.role === 'user' && /^Current Elera project context/.test(message.content)));
+    }
+    // The mark stays in the agent's own history, where compaction relies on it.
+    assert.ok(agent.history.some(message => message.eleraContext));
+});
+
 test('agent aggregates provider usage from tool-only and final response rounds', async () => {
     const store = emptyStore();
     const events = [];

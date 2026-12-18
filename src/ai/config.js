@@ -19,7 +19,7 @@ export const AI_PROVIDERS = Object.freeze({
         label: 'Free built-in model (no key needed)',
         shortLabel: 'Free model',
         baseUrl: FREE_AI_BASE_URL,
-        models: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'],
+        models: ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
         keyless: true,
     }),
     deepseek: Object.freeze({
