@@ -48,7 +48,7 @@ Provider usage objects are normalized into input, cached input, cache-write, out
 - `delete_components`: removes named instances and attached wires atomically.
 - `find_compatible_pins`: batches named capability requirements and returns authoritative candidates without allocating them.
 - `inspect_pin_usage`: returns a compact controller pin budget with capabilities, current connections, and constraints.
-- `connect_pins`: validates exact instance/pin references against endpoint intent and controller capabilities, rejecting the whole mutation on incompatibility.
+- `connect_pins`: validates exact instance/pin references against endpoint intent and controller capabilities, rejecting the whole mutation on incompatibility. A wire to a breadboard-mounted leg is plugged into the nearest free hole in the same connected row (reported as `breadboardHoles`), and connections the breadboard already makes are skipped.
 - `auto_wire`: invokes the metadata-driven transactional Auto Wire engine.
 - `arrange_components`: changes component and board positions only; it never invokes Auto Wire or changes semantic endpoints.
 - `route_wires`: resets and routes existing connections without changing topology or placement.

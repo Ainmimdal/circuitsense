@@ -21,6 +21,8 @@ import {
 } from '../src/ai/providers.js';
 import { createEleraToolRegistry } from '../src/ai/tools.js';
 import { PhysicalCircuitStore } from '../src/physical/circuit-store.js';
+import { ConnectivityResolver } from '../src/physical/connectivity.js';
+import { validatePhysicalProject } from '../src/physical/validation.js';
 
 class MemoryStorage {
     constructor() { this.values = new Map(); }
@@ -419,6 +421,73 @@ test('connect_pins rejects an MCU pin that cannot satisfy the endpoint capabilit
 
     assert.equal(store.project.wires.length, 0);
     assert.equal(store.history.length, historyBefore);
+});
+
+test('connect_pins puts a wire to a breadboard leg into a free hole in the same row', async () => {
+    const store = emptyStore();
+    const registry = createEleraToolRegistry(store);
+    const placed = await registry.get('place_components').execute({
+        components: [{ component_id: 'arduino-uno' }, { component_id: 'led' }, { component_id: 'resistor' }],
+    });
+    const [uno, led, resistor] = placed.placed.map(item => item.instanceId);
+    const ledPart = store.project.components.find(component => component.id === led);
+    assert.equal(ledPart.placement.type, 'surface');
+
+    const result = await registry.get('connect_pins').execute({ connections: [
+        { from_instance_id: uno, from_pin: '13', to_instance_id: resistor, to_pin: '1' },
+        { from_instance_id: resistor, from_pin: '2', to_instance_id: led, to_pin: 'A' },
+        { from_instance_id: led, from_pin: 'C', to_instance_id: uno, to_pin: 'GND.1' },
+    ] });
+
+    assert.equal(result.status, 'success');
+    assert.equal(result.addedWireIds.length, 3);
+    assert.equal(result.breadboardHoles.length, 2);
+    for (const item of result.breadboardHoles) {
+        assert.equal(item.legHole, ledPart.placement.bindings[item.pinId]);
+        assert.notEqual(item.wireHole, item.legHole);
+        assert.equal(item.wireHole.replace(/^[A-Z]+/, ''), item.legHole.replace(/^[A-Z]+/, ''), 'same connected row');
+    }
+    assert.match(result.breadboardNote, /same connected row/);
+    assert.ok(!store.project.wires.some(wire => [wire.from, wire.to].some(ref => ref.componentId === led)),
+        'no wire ends on a mounted leg');
+    assert.deepEqual(validatePhysicalProject(store.project).errors.filter(issue => issue.id.startsWith('occupied:')), []);
+    const nets = new ConnectivityResolver(store.project);
+    assert.ok(nets.areConnected({ type: 'component-pin', componentId: resistor, pinId: '2' }, { type: 'component-pin', componentId: led, pinId: 'A' }));
+    assert.ok(nets.areConnected({ type: 'component-pin', componentId: uno, pinId: 'GND.1' }, { type: 'component-pin', componentId: led, pinId: 'C' }));
+    assert.equal(store.history.length, 3, 'placing and wiring took one undo step each');
+
+    const again = await registry.get('connect_pins').execute({ connections: [
+        { from_instance_id: led, from_pin: 'C', to_instance_id: uno, to_pin: 'GND.1' },
+    ] });
+    assert.equal(again.addedWireIds.length, 0, 'an existing connection is not wired twice');
+});
+
+test('connect_pins names an empty row when a leg row has no free hole', async () => {
+    const store = emptyStore();
+    const registry = createEleraToolRegistry(store);
+    const placed = await registry.get('place_components').execute({
+        components: [{ component_id: 'arduino-uno' }, { component_id: 'led' }],
+    });
+    const [uno, led] = placed.placed.map(item => item.instanceId);
+    const ledPart = store.project.components.find(component => component.id === led);
+    const surfaceId = ledPart.placement.surfaceId;
+    const column = ledPart.placement.bindings.C.replace(/^[A-Z]+/, '');
+    store.transaction('fill-row', project => {
+        ['A', 'B', 'C', 'D', 'E'].filter(row => `${row}${column}` !== ledPart.placement.bindings.C).forEach((row, index) => {
+            project.wires.push({
+                id: `filler-${index}`,
+                from: { type: 'surface-hole', surfaceId, holeId: `${row}${column}` },
+                to: { type: 'surface-hole', surfaceId, holeId: `J${20 + index}` },
+                route: { mode: 'auto', waypoints: [] }, color: '#22d3ee', properties: {},
+            });
+        });
+    });
+    const wiresBefore = store.project.wires.length;
+
+    assert.throws(() => registry.get('connect_pins').execute({ connections: [
+        { from_instance_id: led, from_pin: 'C', to_instance_id: uno, to_pin: 'GND.1' },
+    ] }), /no free hole for a wire\. Breadboard hole [A-J]\d+ is in an empty row/);
+    assert.equal(store.project.wires.length, wiresBefore);
 });
 
 test('find_compatible_pins batches requirements and narrows authoritative MCU candidates', async () => {
