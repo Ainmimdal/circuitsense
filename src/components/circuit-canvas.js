@@ -57,6 +57,8 @@ class CircuitCanvas extends LitElement {
         fitProject: { attribute: false },
         fitBounds: { attribute: false },
         highlight: { attribute: false },
+        // Preview only: part states as the simulator reports them (a lit LED), for pictures of a running sketch.
+        previewSimulation: { attribute: false },
         _status: { state: true },
         _zoomLabel: { state: true },
         _hintsOpen: { state: true },
@@ -780,6 +782,10 @@ class CircuitCanvas extends LitElement {
 
     updated(changed) {
         if (this.preview && ['previewProject', 'fitProject', 'fitBounds', 'highlight'].some(key => changed.has(key))) this._showPreview();
+        if (this.preview && changed.has('previewSimulation')) {
+            this._simulation = this.previewSimulation || null;
+            this._applySimulation();
+        }
     }
 
     _showPreview() {

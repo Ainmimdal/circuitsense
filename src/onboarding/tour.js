@@ -1,8 +1,16 @@
-// The first-run tour: its steps, when it opens by itself, and the little
-// demo circuit it animates. Pure data and geometry, so it runs under Node.
-import { BREADBOARD, breadboardHoles } from '../breadboard-model.js';
+// The first-run tour: its steps, when it opens by itself, and the circuits it
+// shows. Every picture in the tour is a real schema-4 project drawn by the
+// app's own canvas, so the scenes are built here with the same engine the
+// toolbar uses (Auto Wire, Clean, lesson steps). Pure, so it runs under Node.
+import { getLesson } from '../lessons/catalog.js';
+import { PhysicalCircuitStore } from '../physical/circuit-store.js';
+import { autoWirePhysicalStore } from '../physical/automation.js';
+import { componentRoutingObstacles, routeAllWires, surfaceRoutingObstacles } from '../physical/routing.js';
+import { buildLessonSteps, lessonBounds } from '../physical/lessons.js';
+import { normalizeEditorPreferences } from '../core/editor-preferences.js';
 
 export const TOUR_SEEN_KEY = 'elera_tour_seen';
+export const TOUR_LESSON_ID = 'blink';
 
 export const TOUR_STEPS = Object.freeze([
     Object.freeze({
@@ -13,7 +21,7 @@ export const TOUR_STEPS = Object.freeze([
     Object.freeze({
         id: 'wire',
         title: 'Let Auto Wire connect them',
-        body: 'Press Auto Wire and Elera runs a wire from each part to the right Arduino pin. It never moves your parts, and Undo takes the wires back.',
+        body: 'Press Auto Wire and Elera runs a wire from each part to the right Arduino pin, adding a resistor where an LED needs one. It never moves your parts.',
     }),
     Object.freeze({
         id: 'tidy',
@@ -23,7 +31,7 @@ export const TOUR_STEPS = Object.freeze([
     Object.freeze({
         id: 'learn',
         title: 'Learn one step at a time',
-        body: 'Open Learn to build a finished circuit step by step. A faded part shows where the next piece goes, and each step is checked as you do it.',
+        body: 'Open Learn to build a finished circuit step by step. Each step shows where the next part or wire goes and is checked as you do it.',
     }),
     Object.freeze({
         id: 'code',
@@ -52,117 +60,195 @@ export function markTourSeen(storage) {
     }
 }
 
-// ---- Demo scene, in stage pixels (1 px = 1 Wokwi px = 1/96 inch) ----------
+// ---- The tour's circuits ----------------------------------------------------
 
-export const STAGE = Object.freeze({ width: 640, height: 250 });
+// A store of its own: never saved, routed on the spot, so the tour can run
+// the real toolbar commands without touching the student's circuit.
+function scratchStore(project) {
+    const store = new PhysicalCircuitStore({ load: false, routingWorker: null });
+    store.save = () => {};
+    store.importProject(structuredClone(project));
+    return store;
+}
 
-const WOKWI_PX_PER_MM = 96 / 25.4;
-export const BREADBOARD_SCALE = WOKWI_PX_PER_MM / BREADBOARD.pxPerMm;
+function withoutWires(project, keepComponent = () => true) {
+    return { ...structuredClone(project), components: project.components.filter(keepComponent).map(item => structuredClone(item)), wires: [] };
+}
 
-export const SCENE = Object.freeze({
-    arduino: Object.freeze({ x: 8, y: 40 }),
-    breadboard: Object.freeze({
-        x: 310,
-        y: 26,
-        width: BREADBOARD.width * BREADBOARD_SCALE,
-        height: BREADBOARD.height * BREADBOARD_SCALE,
-    }),
-});
-
-export function holePoint(name) {
-    const hole = breadboardHoles.find(candidate => candidate.name === name);
-    if (!hole) throw new Error(`No breadboard hole ${name}`);
-    return {
-        x: round(SCENE.breadboard.x + hole.x * BREADBOARD_SCALE),
-        y: round(SCENE.breadboard.y + hole.y * BREADBOARD_SCALE),
+// Lessons put the Uno under the breadboard; the tour's picture is wide, so the
+// same circuit is shown with the Uno moved to the breadboard's left.
+export function besideBoard(project, boardId = 'uno', gap = 16) {
+    const moved = structuredClone(project);
+    const board = moved.components.find(component => component.id === boardId);
+    const surface = surfaceRoutingObstacles(moved, { margin: 0 })[0];
+    const box = componentRoutingObstacles(moved, { margin: 0 }).find(item => item.id === boardId);
+    if (!board || !surface || !box || board.placement?.type !== 'free') return moved;
+    const { x, y } = board.placement.position;
+    board.placement.position = {
+        x: x + (surface.left - gap - box.right),
+        y: y + ((surface.top + surface.bottom) / 2 - (box.top + box.bottom) / 2),
     };
+    return moved;
 }
 
-// Header pin positions from the Wokwi Uno drawing.
-const UNO_PINS = { 13: { x: 125, y: 9 }, 'GND.1': { x: 115.5, y: 9 } };
-
-export function arduinoPinPoint(name) {
-    const pin = UNO_PINS[name];
-    return { x: SCENE.arduino.x + pin.x, y: SCENE.arduino.y + pin.y };
+function routeLength(points) {
+    return points.slice(1).reduce((total, point, index) => total + Math.hypot(point.x - points[index].x, point.y - points[index].y), 0);
 }
 
-// The LED is flipped so its anode leg sits in column 13, next to the resistor.
-const LED_ANODE = holePoint('F13');
-const RESISTOR_LEFT = holePoint('G7');
-const RESISTOR_PITCH_SCALE = (holePoint('G13').x - RESISTOR_LEFT.x) / 58.8;
-
-export const PARTS = Object.freeze({
-    led: Object.freeze({
-        x: round(LED_ANODE.x - 15),
-        y: round(LED_ANODE.y - 42),
-        width: 40,
-        height: 50,
-        holes: ['F13', 'F14'],
-        // The dome and rim of the drawing, without its legs.
-        body: Object.freeze({ x: round(LED_ANODE.x - 13), y: round(LED_ANODE.y - 40), width: 26, height: 30 }),
-    }),
-    resistor: Object.freeze({
-        x: RESISTOR_LEFT.x,
-        y: round(RESISTOR_LEFT.y - 5.65 * RESISTOR_PITCH_SCALE),
-        scale: round(RESISTOR_PITCH_SCALE, 4),
-        holes: ['G7', 'G13'],
-    }),
-});
-
-const PIN_13 = arduinoPinPoint('13');
-const GND = arduinoPinPoint('GND.1');
-const J7 = holePoint('J7');
-const I14 = holePoint('I14');
-
-// Both versions of each wire have the same number of points so one can melt into the other.
-export const WIRES = Object.freeze([
-    Object.freeze({
-        id: 'signal',
-        label: 'Pin 13 to the resistor',
-        color: '#4caf50',
-        tidy: [PIN_13, { x: PIN_13.x, y: 18 }, { x: 296, y: 18 }, { x: 296, y: J7.y }, J7],
-        messy: [PIN_13, { x: 210, y: 150 }, { x: 360, y: 70 }, { x: 420, y: 215 }, J7],
-    }),
-    Object.freeze({
-        id: 'ground',
-        label: 'GND to the LED',
-        color: '#5c7cfa',
-        tidy: [GND, { x: GND.x, y: 10 }, { x: 302, y: 10 }, { x: 302, y: I14.y }, I14],
-        messy: [GND, { x: 250, y: 210 }, { x: 470, y: 105 }, { x: 430, y: 175 }, I14],
-    }),
-]);
-
-// ---- Geometry helpers -----------------------------------------------------
-
-export function easeInOutCubic(t) {
-    return t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+// What a beginner drawing wires by hand often ends up with: the same
+// connections as Auto Wire's, but straight across the board, over the LED and
+// over each other. Real wire objects with manual routes, drawn by the canvas.
+export function messyWiring(project, partId = 'led') {
+    const messy = structuredClone(project);
+    const part = componentRoutingObstacles(project, { margin: 0 }).find(box => box.id === partId);
+    if (!part) return messy;
+    const centre = { x: (part.left + part.right) / 2, y: (part.top + part.bottom) / 2 };
+    const routes = routeAllWires(project);
+    const longest = [...messy.wires]
+        .filter(wire => routes.get(wire.id))
+        .sort((a, b) => routeLength(routes.get(b.id)) - routeLength(routes.get(a.id)) || a.id.localeCompare(b.id))
+        .slice(0, 2);
+    longest.forEach((wire, index) => {
+        const points = routes.get(wire.id);
+        const from = points[0];
+        const side = index === 0 ? -1 : 1;
+        wire.route = {
+            mode: 'manual',
+            waypoints: [
+                { x: centre.x + side * 22, y: (from.y + centre.y) / 2 },
+                { x: centre.x - side * 4, y: centre.y - 3 },
+            ],
+        };
+    });
+    return messy;
 }
 
-export function lerpPolyline(from, to, t) {
-    if (from.length !== to.length) throw new Error('Polylines must have the same number of points');
-    return from.map((point, index) => ({
-        x: point.x + (to[index].x - point.x) * t,
-        y: point.y + (to[index].y - point.y) * t,
-    }));
+// What Clean does in the app: every wire back to automatic routing.
+export function cleanWiring(project) {
+    const store = scratchStore(project);
+    store.transaction('clean-wire-routes', draft => {
+        for (const wire of draft.wires) wire.route = { mode: 'auto', waypoints: [] };
+    });
+    return structuredClone(store.project);
 }
 
-// An SVG path through the points, with each corner rounded by up to `radius`.
-export function polylinePath(points, radius = 0) {
-    if (!points.length) return '';
-    let path = `M${fmt(points[0].x)} ${fmt(points[0].y)}`;
-    for (let index = 1; index < points.length - 1; index++) {
-        const [previous, corner, next] = [points[index - 1], points[index], points[index + 1]];
-        const into = distance(previous, corner), out = distance(corner, next);
-        const r = Math.min(radius, into / 2, out / 2);
-        if (r < .01) {
-            path += ` L${fmt(corner.x)} ${fmt(corner.y)}`;
-            continue;
-        }
-        const start = towards(corner, previous, r / into), end = towards(corner, next, r / out);
-        path += ` L${fmt(start.x)} ${fmt(start.y)} Q${fmt(corner.x)} ${fmt(corner.y)} ${fmt(end.x)} ${fmt(end.y)}`;
-    }
-    const last = points[points.length - 1];
-    return `${path} L${fmt(last.x)} ${fmt(last.y)}`;
+/**
+ * The real project states each tour step switches between. `frames` are shown
+ * in order (the last one is the step's finished picture); `fit` frames every
+ * state of a step the same way so parts do not jump as the picture changes.
+ */
+export function buildTourScenes({ lesson = getLesson(TOUR_LESSON_ID), preferences = normalizeEditorPreferences() } = {}) {
+    const target = besideBoard(lesson.build());
+    const isBoard = component => component.id === 'uno';
+    const led = target.components.find(component => component.definitionId === 'led');
+
+    // The student's own build: the board, then an LED dropped into the breadboard.
+    const empty = withoutWires(target, isBoard);
+    const placed = withoutWires(target, component => isBoard(component) || component === led);
+
+    const store = scratchStore(placed);
+    const result = autoWirePhysicalStore(store, { preferences });
+    if (result.status !== 'success') throw new Error(`Tour Auto Wire failed: ${result.status}`);
+    const wired = structuredClone(store.project);
+    const messy = messyWiring(wired, led.id);
+    const tidy = cleanWiring(messy);
+
+    const steps = buildLessonSteps(target);
+    const lessonFrames = steps.map((step, index) => {
+        const reached = new Set(steps.slice(0, index + 1).map(item => item.id));
+        return {
+            project: {
+                ...structuredClone(target),
+                surfaces: target.surfaces.filter(item => reached.has(item.id)),
+                components: target.components.filter(item => reached.has(item.id)),
+                wires: target.wires.filter(item => reached.has(item.id)),
+            },
+            highlight: step.kind === 'surface' ? null : step.id,
+            caption: `Step ${index + 1} of ${steps.length}: ${step.title}`,
+        };
+    });
+
+    const added = wired.components.length - placed.components.length;
+    const wiresAdded = `${wired.wires.length} ${plural(wired.wires.length, 'wire')}${added ? ` and ${added === 1 ? 'a resistor' : `${added} parts`}` : ''}`;
+
+    const scenes = {
+        place: {
+            fit: wired,
+            frames: [
+                { project: empty, caption: 'An Arduino Uno and an empty breadboard' },
+                { project: placed, highlight: led.id, caption: 'The LED\'s two legs sit in breadboard holes' },
+            ],
+        },
+        wire: {
+            fit: wired,
+            frames: [
+                { project: placed, caption: 'Before: nothing is connected yet' },
+                { project: wired, tool: 'autoWire', caption: `After Auto Wire: ${wiresAdded} added` },
+            ],
+        },
+        tidy: {
+            fit: wired,
+            frames: [
+                { project: messy, view: 'messy', caption: wiringCaption('Messy', messy, led.id) },
+                { project: tidy, view: 'tidy', tool: 'clean', caption: wiringCaption('After Clean', tidy, led.id) },
+            ],
+        },
+        learn: { fit: target, frames: lessonFrames, title: lesson.title },
+        code: {
+            fit: target,
+            frames: [
+                { project: target, simulation: { [led.id]: { value: false } }, caption: 'Running: LED off' },
+                { project: target, simulation: { [led.id]: { value: true, brightness: 1 } }, caption: 'Running: LED on' },
+            ],
+            code: sketchExcerpt(lesson.code),
+        },
+    };
+    for (const scene of Object.values(scenes)) scene.bounds = sceneBounds(scene.frames.map(frame => frame.project));
+    return scenes;
+}
+
+// One frame for every picture of a step, snug around the parts and every
+// wire the canvas draws, so nothing jumps or falls off the edge between frames.
+export function sceneBounds(projects, padding = 4) {
+    const boxes = projects.map(project => lessonBounds(project, padding)).filter(Boolean);
+    const points = projects.flatMap(project => projectRoutes(project).flat());
+    const xs = [...boxes.flatMap(box => [box.x, box.x + box.width]), ...points.flatMap(point => [point.x - padding, point.x + padding])];
+    const ys = [...boxes.flatMap(box => [box.y, box.y + box.height]), ...points.flatMap(point => [point.y - padding, point.y + padding])];
+    if (!xs.length) return null;
+    const x = Math.min(...xs), y = Math.min(...ys);
+    return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+}
+
+function plural(count, word) {
+    return count === 1 ? word : `${word}s`;
+}
+
+// Says what the student should notice, from the routes the canvas really draws.
+export function wiringCaption(prefix, project, partId) {
+    const routes = projectRoutes(project);
+    const crossings = polylineCrossings(routes).length;
+    const box = componentRoutingObstacles(project, { margin: 0 }).find(item => item.id === partId);
+    const over = box ? routes.filter(points => polylineCrossesBox(points, box)).length : 0;
+    if (!crossings && !over) return `${prefix}: no wires cross and none runs over a part`;
+    const parts = [];
+    if (crossings) parts.push(`wires cross ${crossings} ${plural(crossings, 'time')}`);
+    if (over) parts.push(`${over} ${plural(over, 'wire')} ${over === 1 ? 'runs' : 'run'} over the LED`);
+    return `${prefix}: ${parts.join(', ')}`;
+}
+
+// The part of the sketch that makes the LED blink: loop() to the end.
+export function sketchExcerpt(code) {
+    const lines = String(code || '').split('\n');
+    const start = lines.findIndex(line => /^void loop\(/.test(line));
+    // Trailing comments are dropped so the lines fit beside the picture.
+    return (start >= 0 ? lines.slice(start) : lines).map(line => line.replace(/\s*\/\/.*$/, '')).join('\n').trimEnd();
+}
+
+// ---- Checks on the drawn wires -----------------------------------------------
+
+// The routes the canvas draws for a project, as polylines.
+export function projectRoutes(project) {
+    return [...routeAllWires(project).values()];
 }
 
 // Where segments of different wires cross. Wires that only touch at a shared
@@ -182,9 +268,16 @@ export function polylineCrossings(lines) {
     return crossings;
 }
 
-// True when any segment of the wire passes through the rectangle.
-export function polylineCrossesRect(points, rect) {
-    return segments(points).some(([start, end]) => segmentHitsRect(start, end, rect));
+// True when a wire runs across the part: a segment that enters the box from
+// outside and leaves it again, rather than one that ends at a leg inside it.
+export function polylineCrossesBox(points, box) {
+    const inside = point => point.x > box.left && point.x < box.right && point.y > box.top && point.y < box.bottom;
+    const edges = [
+        [{ x: box.left, y: box.top }, { x: box.right, y: box.top }], [{ x: box.right, y: box.top }, { x: box.right, y: box.bottom }],
+        [{ x: box.right, y: box.bottom }, { x: box.left, y: box.bottom }], [{ x: box.left, y: box.bottom }, { x: box.left, y: box.top }],
+    ];
+    return segments(points).some(([start, end]) => !inside(start) && !inside(end)
+        && edges.filter(([a, b]) => segmentIntersection(start, end, a, b)).length >= 2);
 }
 
 export function isOrthogonal(points) {
@@ -207,29 +300,7 @@ function segmentIntersection(p1, p2, q1, q2) {
     return inside(t) && inside(u) ? { x: round(p1.x + t * r.x), y: round(p1.y + t * r.y) } : null;
 }
 
-function segmentHitsRect(start, end, rect) {
-    const inRect = point => point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y && point.y <= rect.y + rect.height;
-    if (inRect(start) || inRect(end)) return true;
-    const corners = [
-        { x: rect.x, y: rect.y }, { x: rect.x + rect.width, y: rect.y },
-        { x: rect.x + rect.width, y: rect.y + rect.height }, { x: rect.x, y: rect.y + rect.height },
-    ];
-    return corners.some((corner, index) => segmentIntersection(start, end, corner, corners[(index + 1) % 4]));
-}
-
-function distance(a, b) {
-    return Math.hypot(b.x - a.x, b.y - a.y);
-}
-
-function towards(from, to, fraction) {
-    return { x: from.x + (to.x - from.x) * fraction, y: from.y + (to.y - from.y) * fraction };
-}
-
 function round(value, places = 2) {
     const factor = 10 ** places;
     return Math.round(value * factor) / factor;
-}
-
-function fmt(value) {
-    return String(round(value));
 }
