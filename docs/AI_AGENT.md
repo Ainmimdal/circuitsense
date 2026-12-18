@@ -44,6 +44,7 @@ Provider usage objects are normalized into input, cached input, cache-write, out
 
 - `list_available_components`: resolves up to 24 component searches in one batched call and exposes exact IDs and pins. The full catalog is deliberately omitted from the system prompt to avoid resending it on every provider request.
 - `inspect_circuit`: returns current semantic instances, surfaces, wires, and validation.
+- `build_circuit`: the preferred way to build. One call places every new part (each referred to by a short `ref`) and makes every connection, in one transaction and one undo step. Breadboard parts get rows of their own (`firstIsolatedMount`), wires to mounted legs go into free holes in the same row, and the result carries the new instance IDs and the validation. Any rejected part or connection leaves the project unchanged.
 - `place_components`: atomically creates valid physical component instances and attempts legal breadboard mounting.
 - `delete_components`: removes named instances and attached wires atomically.
 - `find_compatible_pins`: batches named capability requirements and returns authoritative candidates without allocating them.
@@ -60,14 +61,12 @@ Controller pin capabilities are derived from the same `autoWirePins` inventory u
 
 For normal AI construction, the model is instructed to:
 
-1. Inspect the circuit and catalog as needed.
-2. Place all required components.
-3. Identify the circuit's complete signal requirements.
-4. Batch those requirements through `find_compatible_pins`.
-5. Choose exact controller pins itself and commit them with `connect_pins`.
-6. Validate the semantic result.
-7. Run `arrange_components`, then `route_wires`.
-8. Validate the final physical result and report success only with zero errors; warnings remain reportable but non-blocking.
+1. Resolve every unknown part with one batched `list_available_components` call.
+2. Choose exact controller pins itself (batching doubts through `find_compatible_pins`).
+3. Build the whole circuit with one `build_circuit` call; `place_components` and `connect_pins` are for piece-by-piece changes to an existing circuit.
+4. Read the validation in the `build_circuit` result. With zero errors, run `arrange_components` once and report; warnings remain reportable but non-blocking. With errors, fix only those instead of deleting and rebuilding.
+
+A typical LED-and-resistor request therefore takes three tool calls: lookup, build, arrange. Before `build_circuit` (December 2026 UAT round one) the free model took about 20.
 
 The governing rule is: **determine circuit topology first; optimize physical presentation afterward.** `auto_wire` remains available when the user explicitly asks for automatic wiring or the model intentionally chooses the deterministic helper.
 
