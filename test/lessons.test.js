@@ -8,7 +8,7 @@ import {
     componentPinRef, createComponentInstance, createPhysicalProject, mountedComponentTransform, resolveConnectionWorldPoint, surfaceHoleRef,
 } from '../src/physical/model.js';
 import {
-    buildLessonSteps, isLessonStepComplete, lessonBounds, lessonProgress, lessonStepBounds, lessonStepGhost, lessonStepHint, lessonStepMutation,
+    buildLessonSteps, isLessonStepComplete, lessonBounds, lessonProgress, lessonStepBounds, lessonStepGhost, lessonStepHint, lessonStepMutation, lessonStepTitle,
 } from '../src/physical/lessons.js';
 import { validatePhysicalProject } from '../src/physical/validation.js';
 import { getLesson, listLessons } from '../src/lessons/catalog.js';
@@ -166,4 +166,92 @@ test('every step has a close-up area inside the circuit that contains what it pl
             }
         }
     }
+});
+
+// Blink with the LED turned to point up (rotation 0) instead of down: the long
+// leg stays in the resistor's column 9 and the short leg moves to column 8.
+function blinkWithLed(bindings, rotation = 0) {
+    const target = getLesson('blink').build();
+    const current = structuredClone(target);
+    current.wires = [];
+    const led = current.components.find(component => component.definitionId === 'led');
+    led.placement = { ...led.placement, rotation, bindings };
+    return { target, current, steps: buildLessonSteps(target), led };
+}
+
+function assertFootprintFits(project, component) {
+    const footprint = getFootprintDefinition(component.footprintId);
+    const transform = mountedComponentTransform(project, component);
+    for (const footprintPin of footprint.pins) {
+        const expected = applyTransform(projectFootprintPoint(footprint, footprintPin), transform);
+        const actual = holeWorldPosition(project.surfaces[0], component.placement.bindings[footprintPin.pinId]);
+        assert.ok(Math.hypot(expected.x - actual.x, expected.y - actual.y) < 1e-6, `pin ${footprintPin.pinId}`);
+    }
+}
+
+test('an LED pointing up but wired the same way completes the Blink LED step', () => {
+    const { target, current, steps, led } = blinkWithLed({ C: 'G8', A: 'G9' });
+    assertFootprintFits(current, led);
+    const step = steps.find(item => item.id === led.id);
+    assert.equal(isLessonStepComplete(step, target, current), true);
+    assert.equal(lessonStepHint(step, target, current), null);
+    assert.equal(lessonProgress(steps, target, current), steps.indexOf(step) + 1);
+});
+
+test('Blink can be finished by hand with the LED pointing up', () => {
+    const { target, current, steps } = blinkWithLed({ C: 'G8', A: 'G9' });
+    const surfaceId = target.surfaces[0].id;
+    const ledGround = steps.find(item => item.id === 'w-led-gnd');
+    // The ground wire's step follows the short leg to column 8.
+    assert.match(lessonStepTitle(ledGround, target, current), /^Wire column 8 \(the red LED's short leg\) to the bottom blue − rail$/);
+    assert.equal(lessonStepTitle(steps.find(item => item.id === 'w-sig'), target, current), steps.find(item => item.id === 'w-sig').title);
+    const ghost = lessonStepGhost(ledGround, target, current);
+    assert.deepEqual(ghost.from, resolveConnectionWorldPoint(current, surfaceHoleRef(surfaceId, 'J8')));
+
+    current.wires.push(wire('a', componentPinRef('uno', 'GND.1'), surfaceHoleRef(surfaceId, 'BN2')));
+    current.wires.push(wire('b', surfaceHoleRef(surfaceId, 'I8'), surfaceHoleRef(surfaceId, 'BN9')));
+    current.wires.push(wire('c', componentPinRef('uno', '13'), surfaceHoleRef(surfaceId, 'J5')));
+    assert.equal(lessonProgress(steps, target, current), steps.length);
+    // The same wire to the reference's column 10 goes nowhere now, so it does not count.
+    current.wires[1] = wire('b', surfaceHoleRef(surfaceId, 'J10'), surfaceHoleRef(surfaceId, 'BN9'));
+    assert.equal(lessonProgress(steps, target, current), steps.indexOf(ledGround));
+});
+
+test('show me finishes Blink after the LED was placed pointing up', () => {
+    const { target, current, steps } = blinkWithLed({ C: 'G8', A: 'G9' });
+    let counter = 0;
+    const ids = { surface: () => `bb-${++counter}`, component: () => `part-${++counter}`, wire: () => `wire-${++counter}` };
+    for (let index = lessonProgress(steps, target, current); index < steps.length; index = lessonProgress(steps, target, current)) {
+        assert.ok(lessonStepGhost(steps[index], target, current), `ghost for ${steps[index].id}`);
+        lessonStepMutation(steps[index], target, current, ids)(current);
+        assert.ok(lessonProgress(steps, target, current) > index, `show me finished ${steps[index].id}`);
+    }
+    assert.equal(lessonProgress(steps, target, current), steps.length);
+    const errors = validatePhysicalProject(current).all.filter(item => item.severity === 'error');
+    assert.deepEqual(errors.map(item => item.id), []);
+});
+
+test('an LED pointing up the wrong way round, or with its legs shorted, still fails', () => {
+    for (const [bindings, rotation] of [
+        [{ C: 'G9', A: 'G10' }, 0], // short leg in the resistor's column
+        [{ C: 'G10', A: 'G11' }, 0], // short leg where the reference has it, long leg away from the resistor
+        [{ C: 'F9', A: 'G9' }, 90], // both legs in one strip
+    ]) {
+        const { target, current, steps, led } = blinkWithLed(bindings, rotation);
+        assertFootprintFits(current, led);
+        const step = steps.find(item => item.id === led.id);
+        assert.equal(isLessonStepComplete(step, target, current), false, JSON.stringify(bindings));
+    }
+});
+
+test('a turned part cannot move a leg into a strip the lesson uses for something else', () => {
+    const target = getLesson('blink').build();
+    // Pretend the lesson also runs a wire into column 8, so the short leg has nowhere free to go there.
+    target.wires.push(wire('extra', surfaceHoleRef(target.surfaces[0].id, 'J8'), surfaceHoleRef(target.surfaces[0].id, 'BP5')));
+    const current = structuredClone(target);
+    current.wires = [];
+    const led = current.components.find(component => component.definitionId === 'led');
+    led.placement = { ...led.placement, rotation: 0, bindings: { C: 'G8', A: 'G9' } };
+    const step = buildLessonSteps(target).find(item => item.id === led.id);
+    assert.equal(isLessonStepComplete(step, target, current), false);
 });
