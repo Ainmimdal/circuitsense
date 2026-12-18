@@ -164,14 +164,23 @@ class LessonsModal extends LitElement {
         .start:active { transform: translateY(1px); }
         .start:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
+        /* Small screens: one scrolling column. Lessons become a swipeable row at the top,
+           the chosen lesson follows, and the build-your-own options come last. */
         @media (max-width: 860px) {
             :host { padding: 0; }
-            .sheet { height: 100%; border-radius: 0; grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-            .course { max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--panel-border); }
-            .detail { grid-template-columns: 1fr; }
-            .facts { padding: 16px; border-left: 0; }
+            .sheet { height: 100%; display: flex; flex-direction: column; overflow: auto; border-radius: 0; }
+            .course { display: contents; }
+            .course header { order: 1; padding: 16px 56px 10px 16px; }
+            ol { order: 2; flex: 0 0 auto; display: flex; gap: 6px; padding: 0 16px 12px; overflow-x: auto; overflow-y: hidden; border-bottom: 1px solid var(--panel-border); }
+            ol li { flex: 0 0 auto; }
+            .row { width: auto; min-width: 132px; padding: 9px 10px; border: 1px solid var(--panel-border); }
+            .detail { order: 3; display: block; flex: 0 0 auto; }
+            .guide { order: 4; margin: 0 16px; padding: 14px 0; }
+            .guide.idea { border-top: 0; }
+            .close { position: fixed; top: 10px; right: 10px; }
+            circuit-canvas { display: block; height: clamp(220px, 42vw, 360px); }
+            .facts { padding: 16px; border-left: 0; overflow: visible; }
             .start { margin-top: 20px; }
-            circuit-canvas { height: 240px; }
         }
     `;
 
