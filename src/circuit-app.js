@@ -5,6 +5,8 @@ import { accountService } from './persistence/account.js';
 import { projectLibrary } from './persistence/project-library.js';
 import { faIcon } from './utils/fa-icons.js';
 import { confirmDialog, showToast } from './components/app-dialogs.js';
+import { renderCircuitImage } from './components/circuit-image-export.js';
+import { imageExportFilename } from './core/image-export.js';
 import { getLesson } from './lessons/catalog.js';
 import './components/component-builder-modal.js';
 import { migrateCustomPinRefs } from './core/custom-part-pins.js';
@@ -172,6 +174,10 @@ class CircuitApp extends LitElement {
       }
       .mode-popover .toolbar-btn { width: 100%; }
       .action-popover { grid-template-columns: 1fr; }
+      .export-menu { position: relative; }
+      .export-menu summary { list-style: none; }
+      .export-menu summary::-webkit-details-marker { display: none; }
+      .export-menu .mode-popover { left: 0; right: auto; width: 210px; }
       .action-popover .toolbar-btn { width: 100%; justify-content: flex-start; font-size: 10px; padding-inline: 14px; }
 
       .avatar {
@@ -537,6 +543,32 @@ class CircuitApp extends LitElement {
         linkElement.click();
     }
 
+    async _exportImage(format) {
+        const canvas = this.shadowRoot.querySelector('circuit-canvas');
+        const image = await renderCircuitImage(canvas, format).catch(error => {
+            console.error('Image export failed', error);
+            return undefined;
+        });
+        if (image === null) {
+            showToast('Add something to the canvas first, then export it as an image.', 'info');
+            return;
+        }
+        if (!image) {
+            showToast('The image could not be made. Try again, or zoom out and retry.', 'error');
+            return;
+        }
+        const url = URL.createObjectURL(image.blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = imageExportFilename(this._currentProjectName, format);
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    }
+
+    _exportPng() { return this._exportImage('png'); }
+
+    _exportJpg() { return this._exportImage('jpg'); }
+
     _importProject() {
         const input = document.createElement('input');
         input.type = 'file';
@@ -767,7 +799,14 @@ class CircuitApp extends LitElement {
             <button class="toolbar-btn btn-action" @click=${this._saveProject} title=${this._currentProjectName ? `Save "${this._currentProjectName}"` : 'Save as a new project'}><span class="icon">${faIcon(this._saveLabel === 'Saved' ? 'check' : 'save')}</span>${this._saveLabel}</button>
           </div>
           <div class="tool-cluster secondary" aria-label="File actions">
-            <button class="toolbar-btn btn-action" @click=${this._exportProject} title="Export project"><span class="icon">${faIcon('download')}</span>Export</button>
+            <details class="export-menu">
+              <summary class="toolbar-btn btn-action" title="Save the circuit as a picture or a project file"><span class="icon">${faIcon('download')}</span>Export</summary>
+              <div class="mode-popover action-popover">
+                <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._exportPng)}>${faIcon('download')} Image (PNG)</button>
+                <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._exportJpg)}>${faIcon('download')} Image (JPG)</button>
+                <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._exportProject)}>${faIcon('download')} Project file (.json)</button>
+              </div>
+            </details>
             <button class="toolbar-btn btn-action" @click=${this._importProject} title="Import project"><span class="icon">${faIcon('folderOpen')}</span>Import</button>
             <button class="toolbar-btn btn-action" @click=${this._shareProject} title="Copy a link to this circuit"><span class="icon">${faIcon('link')}</span>Share</button>
             <button class="toolbar-btn btn-action" @click=${this._showPartsList} title="List the parts this circuit needs"><span class="icon">${faIcon('listCheck')}</span>Parts</button>
@@ -791,7 +830,9 @@ class CircuitApp extends LitElement {
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._cleanupWires)}>${faIcon('wrench')} Clean wire routes</button>
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._autoWireAll)}>${faIcon('bolt')} Auto Wire</button>
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._autoLayoutAll)}>${faIcon('wand')} Auto Layout</button>
-              <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._exportProject)}>${faIcon('download')} Export project</button>
+              <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._exportPng)}>${faIcon('download')} Export image (PNG)</button>
+              <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._exportJpg)}>${faIcon('download')} Export image (JPG)</button>
+              <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._exportProject)}>${faIcon('download')} Export project file</button>
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._importProject)}>${faIcon('folderOpen')} Import project</button>
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._shareProject)}>${faIcon('link')} Share link</button>
               <button class="toolbar-btn btn-action" @click=${event => this._runOverflowAction(event, this._showPartsList)}>${faIcon('listCheck')} Parts list</button>
