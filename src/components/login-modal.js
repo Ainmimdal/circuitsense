@@ -996,16 +996,16 @@ class LoginModal extends LitElement {
                         .value=${String(this._aiSettings.maxToolRounds)}
                         @change=${(e) => this._setAiSetting('maxToolRounds', e.target.value)}
                     />
-                    <span class="helper">How many steps the AI may take in one request (for example, adding a part or a wire). Higher limits allow bigger builds but take longer and use more of your free limit or API credit.</span>
+                    <span class="helper">Uses your API key. Higher limits allow more complex builds but may use more tokens. Elera always reserves a separate final summary.</span>
                 </label>
 
                 <div class="check-list">
-                    ${this._renderCheck('includeCircuitJson', 'Send the current circuit to the AI')}
-                    ${this._renderCheck('includeValidationErrors', 'Send circuit check results')}
-                    ${this._renderCheck('includeProjectMetadata', 'Send the project details')}
+                    ${this._renderCheck('includeCircuitJson', 'Include current circuit JSON')}
+                    ${this._renderCheck('includeValidationErrors', 'Include validation errors')}
+                    ${this._renderCheck('includeProjectMetadata', 'Include project name and metadata')}
                     ${this._renderCheck('preferArduinoUno', 'Prefer Arduino Uno')}
                     ${this._renderCheck('preferMinimalComponents', 'Prefer minimal components')}
-                    ${this._renderCheck('includeCodeByDefault', 'Write Arduino code by default')}
+                    ${this._renderCheck('includeCodeByDefault', 'Include Arduino code by default')}
                 </div>
                 </div>
 
@@ -1034,7 +1034,7 @@ class LoginModal extends LitElement {
 
     render() {
         const isSignedIn = Boolean(this.user);
-        const title = this._activeTab === 'account' && !isSignedIn && this.cloudConfigured ? 'Sign In' : 'Settings';
+        const title = this._activeTab === 'account' && !isSignedIn ? 'Sign In' : 'Settings';
 
         return html`
             <div class="modal" @keydown=${this._stopTextKeyEvent} @keypress=${this._stopTextKeyEvent} @keyup=${this._stopTextKeyEvent}>
