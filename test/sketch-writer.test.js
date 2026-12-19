@@ -18,8 +18,13 @@ function run(id, seconds, values = {}, session = null) {
 }
 
 test('every lesson circuit gets code with nothing left out', () => {
-    for (const { id } of listLessons()) {
+    for (const { id, finish } of listLessons()) {
         const written = writeSketch(getLesson(id).build());
+        // The Start here lessons power their LED from 5V, so there is nothing for code to switch.
+        if (finish) {
+            assert.match(written.error, /^Nothing to write code for yet/, id);
+            continue;
+        }
         assert.equal(written.error, undefined, id);
         assert.deepEqual(written.skipped, [], id);
         assert.match(written.code, /void setup\(\) \{[\s\S]+void loop\(\) \{/, id);

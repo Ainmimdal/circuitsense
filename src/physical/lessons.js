@@ -57,6 +57,8 @@ function refLabel(project, ref) {
     const component = componentById(project, ref?.componentId);
     const pin = String(ref?.pinId).replace(/\.\d+$/, '');
     if (getComponentDef(component?.definitionId)?.isBoard) return `Arduino ${/^\d+$|^A\d$/.test(pin) ? 'pin ' : ''}${pin}`;
+    // Either end of a resistor will do, so the title does not pick one.
+    if (EITHER_WAY.has(component?.definitionId)) return `the ${partName(project, ref?.componentId)}`;
     const leg = pinName(project, ref?.componentId, ref?.pinId);
     return `the ${partName(project, ref?.componentId)}'s ${leg || `${pin} pin`}`;
 }
@@ -68,6 +70,26 @@ function wireKind(resolver, wire) {
     if (pins.some(pin => /(^|[._-])(GND|VSS|DGND|AGND)($|[._-])/.test(pin))) return 'ground';
     if (pins.some(pin => /(^|[._-])(5V|3V3|3\.3V|VCC|VIN)($|[._-])/.test(pin))) return 'power';
     return 'signal';
+}
+
+// Explore steps: something to find on the real canvas (a breadboard hole of
+// a kind) rather than something to build. A lesson lists them in `explore`;
+// they come straight after the breadboard is on the canvas.
+export function lessonSteps(target, lesson = null) {
+    const steps = buildLessonSteps(target);
+    const explore = (lesson?.explore || []).map(task => ({
+        kind: 'explore', id: task.id, title: task.title, find: { ...task.find },
+    }));
+    if (!explore.length) return steps;
+    const after = steps.findLastIndex(step => step.kind === 'surface') + 1;
+    return [...steps.slice(0, after), ...explore, ...steps.slice(after)];
+}
+
+// Whether a hole the student pointed at is what an explore step asks for.
+// `hole` is the surface definition's hole: zone, bank, row, polarity and so on.
+export function exploreStepFound(step, hole) {
+    if (step?.kind !== 'explore' || !hole) return false;
+    return Object.entries(step.find || {}).every(([key, value]) => hole[key] === value);
 }
 
 export function buildLessonSteps(project) {
@@ -121,7 +143,10 @@ const EITHER_WAY = new Set(['resistor', 'photoresistor', 'capacitor-ceramic']);
 
 // The student's leg that stands in for the target's `pinId`: the other leg when a two-legged part is turned round.
 function legFor(want, pinId, flipped) {
-    return flipped ? Object.keys(want.placement.bindings).find(id => id !== pinId) : pinId;
+    if (!flipped) return pinId;
+    const legs = want.placement?.bindings ? Object.keys(want.placement.bindings)
+        : (getFootprintDefinition(want.footprintId)?.pins || []).map(item => item.pinId);
+    return legs.find(id => id !== pinId);
 }
 
 // The target's [pinId, holeId] pairs whose leg is not in the right strip.
@@ -216,7 +241,31 @@ export function matchLessonBuild(target, current) {
         if (!have || !surface || misplacedLegs(target, current, surface, want, have).length === 0 || turned.has(want.id)) continue;
         for (const [key, group] of movedStrips(target, current, surfaces, want, have) || []) strips.set(key, group);
     }
-    return { surfaces, components, turned, strips, resolver: new ConnectivityResolver(current) };
+    const resolver = new ConnectivityResolver(current);
+    // A free-standing resistor wired up the other way round counts too, so later wires follow its legs.
+    const partial = { surfaces, components, turned, strips };
+    for (const want of target.components || []) {
+        if (!components.has(want.id) || turned.has(want.id) || !EITHER_WAY.has(want.definitionId)
+            || want.placement?.type === 'surface') continue;
+        if (isWiredRound(target, want, components.get(want.id), partial, resolver)) turned.set(want.id, want);
+    }
+    return { surfaces, components, turned, strips, resolver };
+}
+
+// Whether the student's wires reach a free two-legged part's legs the other way
+// round from the target's: more target wires land on the opposite leg than on the same one.
+function isWiredRound(target, want, have, match, resolver) {
+    let same = 0, opposite = 0;
+    for (const wire of target.wires || []) {
+        for (const [end, other] of [[wire.from, wire.to], [wire.to, wire.from]]) {
+            if (end?.type !== 'component-pin' || end.componentId !== want.id) continue;
+            const far = translateRef(other, match);
+            if (!far) continue;
+            if (resolver.areConnected(far, componentPinRef(have.id, end.pinId))) same += 1;
+            else if (resolver.areConnected(far, componentPinRef(have.id, legFor(want, end.pinId, true)))) opposite += 1;
+        }
+    }
+    return opposite > same;
 }
 
 // The hole of the student's strip that stands in for a target hole: the same
@@ -254,6 +303,8 @@ export function lessonStepTitle(step, target, current, match = matchLessonBuild(
 }
 
 export function isLessonStepComplete(step, target, current, match = matchLessonBuild(target, current)) {
+    // Finding something on the canvas leaves no trace in the project; the guide ticks it off itself.
+    if (step.kind === 'explore') return false;
     if (step.kind === 'surface') return match.surfaces.has(step.id);
     if (step.kind === 'component') {
         const want = target.components.find(item => item.id === step.id);
@@ -319,6 +370,26 @@ export function lessonStepHint(step, target, current, match = matchLessonBuild(t
     return null;
 }
 
+// How far the student put the board from where the target has it, so parts
+// that sit freely on the canvas (no breadboard) are shown next to their board.
+function freeShift(target, current, match) {
+    for (const want of target.components || []) {
+        const have = match.components.get(want.id);
+        if (!have || want.placement?.type !== 'free' || have.placement?.type !== 'free'
+            || !getComponentDef(want.definitionId)?.isBoard) continue;
+        return { x: have.placement.position.x - want.placement.position.x, y: have.placement.position.y - want.placement.position.y };
+    }
+    return { x: 0, y: 0 };
+}
+
+function shiftedPlacement(want, target, current, match) {
+    const placement = structuredClone(want.placement);
+    if (placement.type !== 'free' || getComponentDef(want.definitionId)?.isBoard) return placement;
+    const shift = freeShift(target, current, match);
+    placement.position = { x: placement.position.x + shift.x, y: placement.position.y + shift.y };
+    return placement;
+}
+
 function ghostPoint(ref, target, current, match) {
     const translated = translateRef(ref, match);
     return (translated && resolveConnectionWorldPoint(current, translated)) || resolveConnectionWorldPoint(target, ref);
@@ -326,6 +397,7 @@ function ghostPoint(ref, target, current, match) {
 
 // What the canvas should draw for this step, in the student's coordinates.
 export function lessonStepGhost(step, target, current, match = matchLessonBuild(target, current)) {
+    if (step.kind === 'explore') return null;
     if (step.kind === 'surface') {
         const surface = target.surfaces.find(item => item.id === step.id);
         return surface ? { kind: 'surface', surface: structuredClone(surface) } : null;
@@ -336,6 +408,7 @@ export function lessonStepGhost(step, target, current, match = matchLessonBuild(
         const component = structuredClone(want);
         component.id = `lesson-ghost:${want.id}`;
         const surface = want.placement?.type === 'surface' ? match.surfaces.get(want.placement.surfaceId) : null;
+        if (want.placement?.type === 'free') component.placement = shiftedPlacement(want, target, current, match);
         if (surface) {
             component.placement.surfaceId = surface.id;
         } else if (want.placement?.type === 'surface') {
@@ -380,6 +453,7 @@ export function lessonBounds(target, padding = 14) {
 // "Show me": a mutation that completes the step in the student's project.
 // `ids` hands out fresh ids so the result matches a hand-built circuit.
 export function lessonStepMutation(step, target, current, ids, match = matchLessonBuild(target, current)) {
+    if (step.kind === 'explore') return null;
     if (step.kind === 'surface') {
         const surface = target.surfaces.find(item => item.id === step.id);
         return project => { project.surfaces.push({ ...structuredClone(surface), id: ids.surface() }); };
@@ -387,7 +461,7 @@ export function lessonStepMutation(step, target, current, ids, match = matchLess
     if (step.kind === 'component') {
         const want = componentById(target, step.id);
         const existing = match.components.get(step.id);
-        const placement = structuredClone(want.placement);
+        const placement = shiftedPlacement(want, target, current, match);
         if (placement.type === 'surface') {
             const surface = match.surfaces.get(want.placement.surfaceId);
             if (!surface) return null;

@@ -21,6 +21,13 @@ test('every lesson and the default sketch has a prebuilt program', () => {
     }
 });
 
+test('the Start here circuits light their LED from 5V with no code', () => {
+    for (const id of ['meet-the-parts', 'breadboard']) {
+        const session = runLesson(id, .2);
+        assert.equal(session.state.components.led.value, true, id);
+    }
+});
+
 test('Blink turns the LED on for a second, then off', () => {
     const session = runLesson('blink', .5);
     assert.equal(session.state.components.led.value, true);

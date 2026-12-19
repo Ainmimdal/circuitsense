@@ -22,10 +22,11 @@ import { decodeShareHash, encodeShareHash, MAX_SHARE_LINK_LENGTH, publishedProje
 import { TOOLBAR_FOLDS, findFoldLevel, foldClassesFor } from './core/toolbar-overflow.js';
 
 const COMPLETED_LESSONS_KEY = 'elera_completed_lessons';
+const SKIPPED_LESSONS_KEY = 'elera_skipped_lessons';
 
-function loadCompletedLessons() {
+function loadCompletedLessons(key = COMPLETED_LESSONS_KEY) {
     try {
-        return JSON.parse(localStorage.getItem(COMPLETED_LESSONS_KEY) || '[]');
+        return JSON.parse(localStorage.getItem(key) || '[]');
     } catch {
         return [];
     }
@@ -333,6 +334,7 @@ class CircuitApp extends LitElement {
         this._codeOpen = false;
         this._guideSession = null;
         this._completedLessons = loadCompletedLessons();
+        this._skippedLessons = loadCompletedLessons(SKIPPED_LESSONS_KEY);
         this._tourOpen = false;
         this._guideProjectHandler = event => this._startGuide({ target: event.detail.project, name: event.detail.name });
         this._builderComponentId = null;
@@ -864,6 +866,31 @@ class CircuitApp extends LitElement {
         window.dispatchEvent(new CustomEvent('elera-lesson-fit', { detail: null }));
     }
 
+    // "I know this" on a Start here lesson: back to the list, on the lesson after it.
+    _onSkipLesson(event) {
+        const lessonId = event.detail?.lessonId;
+        if (lessonId && !this._skippedLessons.includes(lessonId)) {
+            this._skippedLessons = [...this._skippedLessons, lessonId];
+            try {
+                localStorage.setItem(SKIPPED_LESSONS_KEY, JSON.stringify(this._skippedLessons));
+            } catch {
+                // Only decides which lesson the list opens on.
+            }
+        }
+        this._guideSession = null;
+        window.dispatchEvent(new CustomEvent('elera-lesson-fit', { detail: null }));
+        this._openLessons();
+    }
+
+    // The finish screen's button: opens the code panel and, for a lesson that needs no code, runs it straight away.
+    async _onGuideOpenCode(event) {
+        if (!this._codeOpen) this._toggleCode();
+        if (!event.detail?.run) return;
+        await customElements.whenDefined('code-panel');
+        await this.updateComplete;
+        this.shadowRoot.querySelector('code-panel')?.run();
+    }
+
     _onLessonComplete(event) {
         const lessonId = event.detail?.lessonId;
         logActivity('lesson_completed', { lessonId: lessonId || null });
@@ -1000,10 +1027,10 @@ class CircuitApp extends LitElement {
           ${this._codeOpen ? html`<code-panel .lesson=${this._guideSession?.lesson || null} @close=${this._toggleCode}></code-panel>` : ''}
         </div>
         ${this._guideSession ? html`<lesson-guide .session=${this._guideSession} @close=${this._closeGuide}
-          @pick-lesson=${this._openLessons} @lesson-complete=${this._onLessonComplete}
-          @open-code=${() => { if (!this._codeOpen) this._toggleCode(); }}></lesson-guide>` : ''}
+          @pick-lesson=${this._openLessons} @lesson-complete=${this._onLessonComplete} @skip-lesson=${this._onSkipLesson}
+          @open-code=${this._onGuideOpenCode}></lesson-guide>` : ''}
       </main>
-      <lessons-modal .open=${this._lessonsOpen} .completed=${this._completedLessons}
+      <lessons-modal .open=${this._lessonsOpen} .completed=${this._completedLessons} .skipped=${this._skippedLessons}
         .canGuideCurrent=${physicalCircuitStore.project.components.length > 0}
         @close=${() => { this._lessonsOpen = false; }} @start-lesson=${this._onStartLesson}></lessons-modal>
       <onboarding-tour .open=${this._tourOpen} @close=${this._closeTour}></onboarding-tour>
