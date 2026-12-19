@@ -21,7 +21,7 @@ import {
     validateBuilderPins,
     withExplicitSvgSize,
 } from '../core/custom-part-pins.js';
-import { photoPinScanner } from '../core/photo-pin-scanner.js';
+import { photoPinScanner, ScanCancelled } from '../core/photo-pin-scanner.js';
 import { physicalCircuitStore } from '../physical/circuit-store.js';
 import { confirmDialog } from './app-dialogs.js';
 import { faIcon } from '../utils/fa-icons.js';
@@ -487,7 +487,8 @@ class ComponentBuilderModal extends LitElement {
             font-size: 11px; line-height: 1.5;
         }
         .suggest-bar span { flex: 1; min-width: 180px; }
-        .notice.looking { display: flex; align-items: center; gap: 8px; }
+        .notice.looking { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .notice.looking .looking-text { flex: 1; min-width: 160px; }
         .spinner {
             flex: none; width: 12px; height: 12px; border-radius: 50%;
             border: 2px solid color-mix(in srgb, var(--accent, #22c55e) 30%, transparent);
@@ -561,6 +562,7 @@ class ComponentBuilderModal extends LitElement {
 
     disconnectedCallback() {
         window.removeEventListener('resize', this._onWindowResize);
+        this._stopScan();
         super.disconnectedCallback();
     }
 
@@ -684,6 +686,7 @@ class ComponentBuilderModal extends LitElement {
     }
 
     _close() {
+        this._stopScan();
         this.open = false;
         this.dispatchEvent(new CustomEvent('close', {
             bubbles: true,
@@ -751,8 +754,7 @@ class ComponentBuilderModal extends LitElement {
             this._rowTool = null;
             this._suggestions = null;
             this._offerMatches = true;
-            this._scanId++;
-            this._looking = false;
+            this._stopScan();
             if (replacing && this._pins.length) {
                 this._pins = rescalePins(this._pins, previousSize, metrics.size);
                 this._notice = 'New image loaded and your pins were kept. Check they still sit on the right spots.';
@@ -817,20 +819,60 @@ class ComponentBuilderModal extends LitElement {
         this._looking = true;
         this._notice = '';
         let found = [];
+        let slow = false;
         try {
-            const pixels = await this._readPixels();
+            const result = await this._scanPhoto('detect');
             if (stale()) return;
-            const result = await photoPinScanner().detect(pixels, Math.round(this._imageWidth), Math.round(this._imageHeight));
-            if (stale()) return;
+            slow = !!result.timedOut;
             found = this._withoutPlacedPins(result.pins, result.pitch);
-        } catch {
+        } catch (error) {
+            if (error instanceof ScanCancelled) return;
             found = [];
         } finally {
             if (!stale()) this._looking = false;
         }
         if (stale()) return;
         if (found.length) this._suggestions = { kind: 'photo', pins: found };
+        else if (slow) this._notice = SLOW_SCAN_NOTICE;
         else this._notice = 'Elera could not spot the pins in this photo. Click on one pin and Elera will look for the others like it. For a header, you can also use Add pin row.';
+    }
+
+    /** The student stopped a scan: keep the page and let them place pins by hand. */
+    _cancelScan() {
+        this._stopScan();
+        // A clicked pin no longer starts a new scan; Find pins still does.
+        this._offerMatches = false;
+        this._notice = 'Scan stopped. Click on each pin in the picture to place it, or use Add pin row for a header.';
+    }
+
+    /** Ignore and stop any scan in progress. */
+    _stopScan() {
+        this._scanId = (this._scanId || 0) + 1;
+        if (this._looking) photoPinScanner().cancel();
+        this._looking = false;
+    }
+
+    /**
+     * Run one scan on the current photo. Very large pictures are scanned at a
+     * smaller size (the detector shrinks them anyway) and the pins are scaled back.
+     */
+    async _scanPhoto(kind, point = null) {
+        const width = Math.round(this._imageWidth);
+        const height = Math.round(this._imageHeight);
+        const scale = Math.min(1, MAX_SCAN_SIDE / Math.max(width, height, 1));
+        const scanWidth = Math.max(1, Math.round(width * scale));
+        const scanHeight = Math.max(1, Math.round(height * scale));
+        const pixels = await this._readPixels(scanWidth, scanHeight);
+        const scanner = photoPinScanner();
+        const result = kind === 'match'
+            ? await scanner.match(pixels, scanWidth, scanHeight, { x: point.x * scale, y: point.y * scale })
+            : await scanner.detect(pixels, scanWidth, scanHeight);
+        if (scale === 1) return result;
+        return {
+            ...result,
+            pins: result.pins.map(pin => ({ ...pin, x: pin.x / scale, y: pin.y / scale })),
+            pitch: result.pitch / scale,
+        };
     }
 
     /** The student placed a pin on a photo: offer the pins that look like it. */
@@ -842,12 +884,16 @@ class ComponentBuilderModal extends LitElement {
         this._looking = true;
         let found = [];
         try {
-            const pixels = await this._readPixels();
+            const result = await this._scanPhoto('match', point);
             if (stale()) return;
-            const result = await photoPinScanner().match(pixels, Math.round(this._imageWidth), Math.round(this._imageHeight), point);
-            if (stale()) return;
+            if (result.timedOut) {
+                // This picture is too slow to match on this computer; stop trying on every click.
+                this._offerMatches = false;
+                if (!replacing) this._notice = SLOW_SCAN_NOTICE;
+            }
             found = this._withoutPlacedPins(result.pins, result.pitch);
-        } catch {
+        } catch (error) {
+            if (error instanceof ScanCancelled) return;
             found = [];
         } finally {
             if (!stale()) this._looking = false;
@@ -856,11 +902,12 @@ class ComponentBuilderModal extends LitElement {
         this._suggestions = { kind: 'match', pins: found };
     }
 
-    async _readPixels() {
-        if (this._pixelCache?.url !== this._imageUrl) {
+    async _readPixels(width, height) {
+        const cache = this._pixelCache;
+        if (cache?.url !== this._imageUrl || cache.width !== width || cache.height !== height) {
             const url = this._imageUrl;
-            const pixels = await readImagePixels(url, Math.round(this._imageWidth), Math.round(this._imageHeight));
-            this._pixelCache = { url, pixels };
+            const pixels = await readImagePixels(url, width, height);
+            this._pixelCache = { url, width, height, pixels };
         }
         return this._pixelCache.pixels;
     }
@@ -1448,7 +1495,9 @@ class ComponentBuilderModal extends LitElement {
                                 <p class="notice">${this._rowTool.start
                                     ? 'Now click the centre of the last pin in the row.'
                                     : 'Click the centre of the first pin in the row.'}</p>
-                            ` : this._looking ? html`<p class="notice looking" role="status"><span class="spinner" aria-hidden="true"></span>Looking for pins in the picture…</p>`
+                            ` : this._looking ? html`<div class="notice looking" role="status"><span class="spinner" aria-hidden="true"></span>
+                                    <span class="looking-text">Looking for pins in the picture…</span>
+                                    <button class="btn" @click=${this._cancelScan}>Stop and place pins myself</button></div>`
                                 : this._suggestions ? this._renderSuggestionBar()
                                 : this._notice ? html`<p class="notice">${this._notice}</p>` : ''}
                             ${this._renderPreview()}
@@ -1551,6 +1600,10 @@ class ComponentBuilderModal extends LitElement {
 const DEFAULT_DESCRIPTION = 'Custom uploaded component';
 const MAX_IMAGE_CHARS = 1_500_000;
 const MAX_RASTER_SIDE = 1200;
+/** Photos are read for scanning at no more than this many pixels a side. */
+const MAX_SCAN_SIDE = 1200;
+const SLOW_SCAN_NOTICE = 'This picture is taking too long to scan on this computer, so Elera stopped looking. ' +
+    'Click on each pin in the picture to place it, or use Add pin row for a header.';
 
 function readFileAsDataUrl(file) {
     return new Promise((resolve, reject) => {

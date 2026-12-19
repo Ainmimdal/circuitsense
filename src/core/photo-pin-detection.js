@@ -10,20 +10,62 @@
  */
 
 const WORK_SIZE = 640;
+const MAX_PEAKS = 240;
+
+/**
+ * Longest a scan may take, in milliseconds. Some pictures (a grille, the
+ * edge of a ring) line up in thousands of ways; past this the scan gives up
+ * and the student places the pins by hand.
+ */
+export const SCAN_TIME_LIMIT = 4000;
+
+/** Thrown inside a scan whose time is up; the scan then returns no pins. */
+export class ScanTimedOut extends Error {
+    constructor() {
+        super('The pin scan took too long.');
+        this.name = 'ScanTimedOut';
+    }
+}
+
+const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+/** A check to call inside long loops: it throws once `ms` have passed. */
+export function scanDeadline(ms = SCAN_TIME_LIMIT) {
+    if (!(ms > 0) || ms === Infinity) return () => {};
+    const end = now() + ms;
+    return () => {
+        if (now() > end) throw new ScanTimedOut();
+    };
+}
+
+function gaveUp(error, empty) {
+    if (error instanceof ScanTimedOut) return { ...empty, timedOut: true };
+    throw error;
+}
 
 /**
  * @param {Uint8ClampedArray|number[]} pixels RGBA bytes, row by row
  * @returns {{ pins: {name:string,x:number,y:number}[], rows: number, pitch: number }}
  *   pins in the coordinates of the given pixels
  */
-export function detectPhotoPins(pixels, width, height, { minRowLength = 3, debug = false } = {}) {
-    if (!(width > 4) || !(height > 4) || pixels.length < width * height * 4) return { pins: [], rows: 0, pitch: 0 };
+export function detectPhotoPins(pixels, width, height, { minRowLength = 3, debug = false, timeLimit = SCAN_TIME_LIMIT } = {}) {
+    const empty = { pins: [], rows: 0, pitch: 0 };
+    if (!(width > 4) || !(height > 4) || pixels.length < width * height * 4) return empty;
+    try {
+        return detectWithin(pixels, width, height, minRowLength, debug, scanDeadline(timeLimit));
+    } catch (error) {
+        return gaveUp(error, empty);
+    }
+}
+
+function detectWithin(pixels, width, height, minRowLength, debug, check) {
     const scale = Math.min(1, WORK_SIZE / Math.max(width, height));
     const work = resample(pixels, width, height, scale);
     const blobs = findBlobs(work);
     const centre = { ...opaqueCentre(work), minSide: Math.min(work.w, work.h) };
     // Pins in a header look alike; a row of printed letters does not.
-    const rows = findBlobRows(blobs, centre, minRowLength).filter(row => rowLooksUniform(work, row) >= .5);
+    check();
+    const rows = findBlobRows(blobs, centre, minRowLength, check).filter(row => rowLooksUniform(work, row) >= .5);
     const pins = [];
     for (const row of rows) {
         for (const blob of row.items) {
@@ -46,9 +88,17 @@ export function detectPhotoPins(pixels, width, height, { minRowLength = 3, debug
  * click, then the same row test as above, so stray look-alikes are dropped.
  * Returns the other pins only; the clicked pin is the student's own.
  */
-export function findMatchingPins(pixels, width, height, seed, { debug = false } = {}) {
+export function findMatchingPins(pixels, width, height, seed, { debug = false, timeLimit = SCAN_TIME_LIMIT } = {}) {
     const empty = { pins: [], rows: 0, pitch: 0 };
     if (!(width > 4) || !(height > 4) || pixels.length < width * height * 4) return empty;
+    try {
+        return matchWithin(pixels, width, height, seed, debug, scanDeadline(timeLimit), empty);
+    } catch (error) {
+        return gaveUp(error, empty);
+    }
+}
+
+function matchWithin(pixels, width, height, seed, debug, check, empty) {
     const scale = Math.min(1, WORK_SIZE / Math.max(width, height));
     const work = resample(pixels, width, height, scale);
     const sx = seed.x * scale;
@@ -64,7 +114,7 @@ export function findMatchingPins(pixels, width, height, seed, { debug = false } 
         .filter((size, i, list) => i === 0 || size > list[i - 1] * 1.25);
     let best = null;
     for (const pinSize of sizes) {
-        const attempt = matchAtSize(pixels, width, height, scale, work, sx, sy, pinSize);
+        const attempt = matchAtSize(pixels, width, height, scale, work, sx, sy, pinSize, check);
         if (attempt && (!best || attempt.seedScore > best.seedScore)) best = attempt;
     }
     if (!best) return { ...empty, ...(debug ? { debug: { sizes } } : {}) };
@@ -80,7 +130,7 @@ export function findMatchingPins(pixels, width, height, seed, { debug = false } 
     };
 }
 
-function matchAtSize(pixels, width, height, scale, baseWork, sx, sy, pinSize) {
+function matchAtSize(pixels, width, height, scale, baseWork, sx, sy, pinSize, check) {
     // Context around the pin helps; keep the template small enough to be quick.
     let radius = Math.max(3, pinSize * .75);
     let factor = 1;
@@ -93,13 +143,17 @@ function matchAtSize(pixels, width, height, scale, baseWork, sx, sy, pinSize) {
     const r = Math.round(radius);
     const cx = Math.round(sx * factor);
     const cy = Math.round(sy * factor);
-    const score = matchTemplate(work, cx, cy, r);
+    const score = matchTemplate(work, cx, cy, r, check);
     if (!score) return null;
     // Strict matching first; looser matching only if it finds a clearer row.
     let best = null;
+    let lastCount = -1;
     for (const minScore of [.75, .65, .55]) {
-        const peaks = findPeaks(score, work, r, minScore, Math.max(2.5, pinSize * factor));
-        const rows = findBlobRows(peaks, null, 3);
+        const peaks = findPeaks(score, work, r, minScore, Math.max(2.5, pinSize * factor), check);
+        // A lower bar that finds no new peaks finds the same rows again.
+        if (peaks.length === lastCount) continue;
+        lastCount = peaks.length;
+        const rows = findBlobRows(peaks, null, 3, check);
         const seedRow = rows.find(row => row.items.some(item => Math.hypot(item.x - cx, item.y - cy) <= r));
         if (!seedRow || (best && seedRow.score <= best.seedScore)) continue;
         const kept = rows.filter(row => Math.abs(row.pitch / seedRow.pitch - 1) <= .2);
@@ -108,9 +162,10 @@ function matchAtSize(pixels, width, height, scale, baseWork, sx, sy, pinSize) {
     return best;
 }
 
-function findPeaks(score, { w, h }, r, minScore, d) {
+function findPeaks(score, { w, h }, r, minScore, d, check = () => {}) {
     const peaks = [];
     for (let y = r; y < h - r; y++) {
+        check();
         for (let x = r; x < w - r; x++) {
             const v = score[y * w + x];
             if (v < minScore) continue;
@@ -128,11 +183,15 @@ function findPeaks(score, { w, h }, r, minScore, d) {
             }
         }
     }
+    // No module has hundreds of pins. A template that matches everywhere
+    // (an edge, a plain patch) would bury the rows in look-alikes and make
+    // the row search crawl, so only the closest matches go on.
+    if (peaks.length > MAX_PEAKS) peaks.sort((a, b) => b.match - a.match).length = MAX_PEAKS;
     return peaks;
 }
 
 /** Normalised cross-correlation of the patch around (cx, cy) with every place. */
-function matchTemplate({ w, h, lum }, cx, cy, r) {
+function matchTemplate({ w, h, lum }, cx, cy, r, check = () => {}) {
     if (cx - r < 0 || cy - r < 0 || cx + r >= w || cy + r >= h) return null;
     const size = 2 * r + 1;
     const n = size * size;
@@ -168,6 +227,7 @@ function matchTemplate({ w, h, lum }, cx, cy, r) {
         table[y1 * (w + 1) + x0] + table[y0 * (w + 1) + x0];
     const out = new Float32Array(w * h);
     for (let y = r; y < h - r; y++) {
+        check();
         for (let x = r; x < w - r; x++) {
             const s1 = box(sum, x - r, y - r, x + r + 1, y + r + 1);
             const s2 = box(sq, x - r, y - r, x + r + 1, y + r + 1);
@@ -466,7 +526,8 @@ function similar(a, b) {
 /** Buckets blobs on a coarse grid so neighbours are cheap to find. */
 function spatialIndex(blobs, cell) {
     const map = new Map();
-    const key = (cx, cy) => `${cx},${cy}`;
+    // Numeric keys: this runs millions of times on a busy picture.
+    const key = (cx, cy) => (cx + 32768) * 65536 + cy + 32768;
     for (const blob of blobs) {
         const k = key(Math.floor(blob.x / cell), Math.floor(blob.y / cell));
         if (!map.has(k)) map.set(k, []);
@@ -477,8 +538,12 @@ function spatialIndex(blobs, cell) {
             const out = [];
             for (let cx = Math.floor((x - radius) / cell); cx <= Math.floor((x + radius) / cell); cx++) {
                 for (let cy = Math.floor((y - radius) / cell); cy <= Math.floor((y + radius) / cell); cy++) {
-                    for (const blob of map.get(key(cx, cy)) || []) {
-                        if (Math.hypot(blob.x - x, blob.y - y) <= radius) out.push(blob);
+                    const bucket = map.get(key(cx, cy));
+                    if (!bucket) continue;
+                    for (const blob of bucket) {
+                        const dx = blob.x - x;
+                        const dy = blob.y - y;
+                        if (dx * dx + dy * dy <= radius * radius) out.push(blob);
                     }
                 }
             }
@@ -492,23 +557,34 @@ function spatialIndex(blobs, cell) {
  * so photos taken at an angle still work. A row may skip one pin but not
  * wander to unrelated blobs. Side-on legs only line up across their length.
  */
-export function findBlobRows(blobs, frame = null, minRowLength = 3) {
+export function findBlobRows(blobs, frame = null, minRowLength = 3, check = () => {}) {
     const pool = blobs.filter(blob => blob.d >= 2.5);
     const index = spatialIndex(pool, 24);
+    const poolIndex = new Map(pool.map((blob, i) => [blob, i]));
     const seen = new Set();
+    // Neighbours already walked as part of a row: walking from them again
+    // finds the same row, and on a dense picture that is most of the work.
+    const walked = new Set();
+    const pairKey = (p, q) => `${poolIndex.get(p)},${poolIndex.get(q)}`;
     const candidates = [];
     for (const a of pool) {
+        check();
         for (const b of index.near(a.x, a.y, a.d * 5 + 2)) {
             if (b === a || !similar(a, b)) continue;
             if (b.x < a.x || (b.x === a.x && b.y <= a.y)) continue;
+            if (walked.has(pairKey(a, b))) continue;
             const step = { x: b.x - a.x, y: b.y - a.y };
             const pitch = Math.hypot(step.x, step.y);
             if (pitch < Math.max(a.d, b.d) * 1.15) continue;
             if (a.kind === 'vbar' && Math.abs(step.y) > pitch * .25) continue;
             if (a.kind === 'hbar' && Math.abs(step.x) > pitch * .25) continue;
             const items = walkRow(a, b, step, pitch, index);
+            for (let i = 1; i < items.length; i++) {
+                walked.add(pairKey(items[i - 1], items[i]));
+                walked.add(pairKey(items[i], items[i - 1]));
+            }
             if (items.length < minRowLength) continue;
-            const key = items.map(item => pool.indexOf(item)).sort((x, y) => x - y).join(',');
+            const key = items.map(item => poolIndex.get(item)).sort((x, y) => x - y).join(',');
             if (seen.has(key)) continue;
             seen.add(key);
             const row = describeRun(items, frame);
@@ -519,6 +595,7 @@ export function findBlobRows(blobs, frame = null, minRowLength = 3) {
 
     const chosen = [];
     for (const row of candidates) {
+        check();
         if (isTexture(row, index)) continue;
         const clash = chosen.some(other => row.items.some(item => other.items.includes(item) || other.items.some(o =>
             Math.hypot(o.x - item.x, o.y - item.y) < (o.d + item.d) / 2)));
@@ -637,22 +714,25 @@ function parallel(a, b) {
  */
 function isTexture(row, index) {
     const p = row.pitch;
+    const members = new Set(row.items);
+    const memberIndex = spatialIndex(row.items, Math.max(1, p));
+    const crowd = row.items.length * 1.5;
     // Crowding: far more look-alike spots around the row than a second header row.
     const around = new Set();
     for (const member of row.items) {
         for (const blob of index.near(member.x, member.y, p * 2.2)) {
-            if (row.items.includes(blob) || !similar(blob, row.items[0])) continue;
-            if (row.items.some(item => Math.hypot(item.x - blob.x, item.y - blob.y) < p * .4)) continue;
+            if (members.has(blob) || around.has(blob) || !similar(blob, row.items[0])) continue;
+            if (memberIndex.near(blob.x, blob.y, p * .4).length) continue;
             const steps = (dot(blob, row.u) - dot(member, row.u)) / p;
             if (Math.abs(steps - Math.round(steps)) > .2) continue;
             around.add(blob);
+            if (around.size > crowd) return true;
         }
     }
-    if (around.size > row.items.length * 1.5) return true;
     const sides = { '-1': [], '1': [] };
     for (const member of row.items) {
         for (const blob of index.near(member.x, member.y, p * 3.4)) {
-            if (row.items.includes(blob) || !similar(blob, row.items[0])) continue;
+            if (members.has(blob) || !similar(blob, row.items[0])) continue;
             const along = dot(blob, row.u) - dot(member, row.u);
             const cross = dot(blob, row.n) - dot(member, row.n);
             if (Math.abs(cross) < p * .5) continue;
