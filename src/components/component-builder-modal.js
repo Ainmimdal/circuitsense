@@ -763,7 +763,9 @@ class ComponentBuilderModal extends LitElement {
             this._pins = [];
             this._selectedPinIndex = -1;
             if (svgDoc) this._detectPins();
-            else this._findPhotoPins();
+            // Photos are not scanned on upload: the student starts a scan with
+            // Find pins, so a slow scan never greets them on a weak computer.
+            else this._notice = 'Click on each pin in the picture to place it, or press Find pins and Elera will look for them.';
         } catch {
             this._error = 'Could not read that image. Try saving it again as PNG or SVG.';
         } finally {
