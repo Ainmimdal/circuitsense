@@ -213,6 +213,11 @@ class CodePanel extends LitElement {
         this._problems = [];
     }
 
+    // Lessons whose circuit needs no code use this to switch the simulated board on.
+    run() {
+        return this._run();
+    }
+
     async _run() {
         this._stop();
         this._problems = [];

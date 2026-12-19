@@ -58,7 +58,121 @@ function project(components, wires) {
     return createPhysicalProject({ surfaces: [board()], components: [uno(), ...components], wires });
 }
 
+// The two "Start here" lessons light an LED straight from the 5V pin, so the
+// sketch does nothing: pressing Run just switches the board on.
+const NO_CODE_SKETCH = `// This circuit needs no code.
+// The LED gets its power straight from the 5V pin,
+// so it lights as soon as the board is switched on.
+
+void setup() {
+}
+
+void loop() {
+}`;
+
 const LESSONS = [
+    {
+        id: 'meet-the-parts',
+        title: 'Meet the parts',
+        level: 'Start here',
+        minutes: 3,
+        skippable: true,
+        goal: 'Meet the three parts almost every circuit uses, then join them in a loop so the LED lights up.',
+        summary: 'No experience needed. What an Arduino, a resistor and an LED are, and why electricity needs a closed loop.',
+        concepts: ['What an Arduino is', 'Resistors and LEDs', 'Closed loops'],
+        explanation: 'Electricity only flows around a closed loop. It leaves the Arduino\'s 5V pin, passes through the resistor and the LED, and comes back into a GND pin. Break the loop anywhere and the LED stays dark. You will drop three parts onto the canvas, then join them with three wires.',
+        primer: [
+            { part: 'arduino-uno', name: 'Arduino', text: 'The brain. Wires plug into the pins along its edges: 5V gives out power and GND takes it back.' },
+            { part: 'resistor', name: 'Resistor', text: 'Slows the electricity down so the LED gets just enough. Works either way round.' },
+            { part: 'led', name: 'LED', text: 'A tiny light. It only works one way round: long leg towards power, short leg towards GND.' },
+        ],
+        notes: {
+            uno: 'This is the Arduino. It powers your circuit and, later, runs your code. The labels next to its pins say what each one does.',
+            r1: 'A resistor slows electricity down. Without one the LED would get too much and burn out. Drop it anywhere near the outline.',
+            led: 'An LED is a small light that only works one way round. On a real LED the longer leg is + (it goes towards power) and the shorter leg is − (it goes towards GND).',
+            'w-5v': 'Electricity starts at the 5V pin. This red wire carries it into one end of the resistor.',
+            'w-gnd': 'Every circuit needs a way home. This black wire takes electricity from the LED\'s short leg back into GND.',
+            'w-loop': 'This last wire closes the loop: 5V, resistor, LED, GND. Now electricity can flow all the way round.',
+        },
+        code: NO_CODE_SKETCH,
+        finish: {
+            title: 'You closed the loop!',
+            text: 'Electricity can now flow from 5V, through the resistor and the LED, and back to GND. Switch the board on to see the LED light up.',
+            run: 'Switch it on',
+            next: 'Next: Breadboard basics shows how to plug the same parts into a breadboard instead.',
+        },
+        build: () => createPhysicalProject({
+            surfaces: [],
+            components: [
+                free('uno', 'arduino-uno', 30, 14),
+                free('r1', 'resistor', 54, 86, { value: '220' }),
+                free('led', 'led', 86, 88, { color: 'red' }),
+            ],
+            wires: [
+                wire('w-5v', pin('uno', '5V'), pin('r1', '1'), POWER),
+                wire('w-gnd', pin('led', 'C'), pin('uno', 'GND.2'), GROUND),
+                wire('w-loop', pin('r1', '2'), pin('led', 'A'), '#facc15'),
+            ],
+        }),
+    },
+    {
+        id: 'breadboard',
+        title: 'Breadboard basics',
+        level: 'Start here',
+        minutes: 5,
+        skippable: true,
+        goal: 'Find out which breadboard holes are connected, then use that to light an LED without any code.',
+        summary: 'Which holes are joined underneath: the short columns, the middle gap and the long power rails.',
+        concepts: ['Breadboard columns', 'The middle gap', 'Power rails'],
+        explanation: 'A breadboard lets you connect parts without soldering. Hidden under the holes are metal strips. Each short column of five holes is one strip, the gap down the middle splits every column in two, and the long lines along the edges are rails that carry power the whole length of the board.',
+        explore: [
+            {
+                id: 'x-column',
+                title: 'Point at any hole in the top half',
+                find: { zone: 'terminal', bank: 'upper' },
+                note: 'Move your mouse over the breadboard on the canvas. The holes that light up are joined together underneath.',
+                found: 'Five holes lit up together. They share one metal strip, so anything plugged into them is connected.',
+            },
+            {
+                id: 'x-gap',
+                title: 'Now point at a hole below the middle gap',
+                find: { zone: 'terminal', bank: 'lower' },
+                note: 'Try the bottom half, rows F to J. Is it joined to the top half?',
+                found: 'A different set of five lit up. The gap splits every column in two, so the top and bottom halves are not connected.',
+            },
+            {
+                id: 'x-rail',
+                title: 'Point at a hole on the red + line',
+                find: { zone: 'rail', polarity: 'power' },
+                note: 'The long rows along the top and bottom edges are the rails. Red + is for power, blue − is for ground.',
+                found: 'The whole row lit up! A rail runs the full length of the board. Plug 5V into it and every hole on that rail has power.',
+            },
+        ],
+        notes: {
+            r1: 'Its left leg goes in column 5 and its right leg in column 9. The resistor joins those two columns.',
+            led: 'The long leg (+) shares column 9 with the resistor, so they are connected. The short leg goes in column 10.',
+            'w-5v': 'Bring 5V onto the red + rail. Now every hole along that rail has power.',
+            'w-rail-r': 'Take power from anywhere on the + rail into column 5, where the resistor\'s left leg is.',
+            'w-gnd': 'Connect GND to the blue − rail, so every hole on it leads back to GND.',
+            'w-led-gnd': 'The last wire closes the loop: + rail, resistor, LED, − rail, GND.',
+        },
+        code: NO_CODE_SKETCH,
+        finish: {
+            title: 'Breadboard built!',
+            text: 'The loop runs along the + rail, through the resistor and the LED, and back on the − rail. Switch the board on to see the LED light up.',
+            run: 'Switch it on',
+            next: 'Next: Blink uses the same circuit, but lets code switch the LED on and off.',
+        },
+        build: () => project(
+            [resistor('r1', 'H5', 'H9'), led('led', 'red', 'G9', 'G10')],
+            [
+                powerRail(),
+                wire('w-rail-r', hole('BP5'), hole('J5'), POWER),
+                groundRail(),
+                wire('w-led-gnd', hole('J10'), hole('BN9'), GROUND),
+            ],
+        ),
+    },
     {
         id: 'blink',
         title: 'Blink',

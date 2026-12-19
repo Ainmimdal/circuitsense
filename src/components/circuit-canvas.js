@@ -2603,9 +2603,11 @@ class CircuitCanvas extends LitElement {
         }
         if (this._hoveredHole) {
             const surface = this.store.project.surfaces.find(item => item.id === this._hoveredHole.surfaceId);
+            // The colour the Controls legend calls "Connected strip", strong enough to read on the pale board.
+            const stripColor = this._themeColor('--accent-breadboards');
             for (const holeId of holesInElectricalGroup(surface, this._hoveredHole.holeId)) {
                 const point = holeWorldPosition(surface, holeId);
-                this.interactionLayer.add(new Konva.Circle({ x: point.x, y: point.y, radius: 1.05, fill: this._themeColor('--primary'), opacity: .38, listening: false }));
+                this.interactionLayer.add(new Konva.Circle({ x: point.x, y: point.y, radius: 1.05, fill: stripColor, opacity: .78, listening: false }));
             }
             const point = holeWorldPosition(surface, this._hoveredHole.holeId);
             this.interactionLayer.add(new Konva.Circle({ x: point.x, y: point.y, radius: 1.13, stroke: this._themeColor('--primary-hover'), strokeWidth: .34, listening: false }));
@@ -2691,6 +2693,8 @@ class CircuitCanvas extends LitElement {
         const nextHover = pickHole(this.store.project, this._lastPointerWorld, { overPart });
         const changed = JSON.stringify(nextHover) !== JSON.stringify(this._hoveredHole);
         this._hoveredHole = nextHover;
+        // The breadboard lesson asks the student to point at kinds of hole.
+        if (changed && !this.preview) window.dispatchEvent(new CustomEvent('elera-hole-hover', { detail: nextHover }));
         if (changed && !this._hoveredTerminalRef) {
             this._setHoveredPinView(nextHover
                 ? surfaceHoleRef(nextHover.surfaceId, nextHover.holeId)

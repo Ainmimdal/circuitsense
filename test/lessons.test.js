@@ -8,8 +8,10 @@ import {
     componentPinRef, createComponentInstance, createPhysicalProject, mountedComponentTransform, resolveConnectionWorldPoint, surfaceHoleRef,
 } from '../src/physical/model.js';
 import {
-    buildLessonSteps, isLessonStepComplete, lessonBounds, lessonProgress, lessonStepBounds, lessonStepGhost, lessonStepHint, lessonStepMutation, lessonStepTitle,
+    buildLessonSteps, exploreStepFound, isLessonStepComplete, lessonBounds, lessonProgress, lessonStepBounds, lessonStepGhost, lessonStepHint, lessonStepMutation,
+    lessonStepTitle, lessonSteps,
 } from '../src/physical/lessons.js';
+import { getSurfaceDefinition } from '../src/physical/breadboard.js';
 import { validatePhysicalProject } from '../src/physical/validation.js';
 import { getLesson, listLessons } from '../src/lessons/catalog.js';
 
@@ -254,4 +256,72 @@ test('a turned part cannot move a leg into a strip the lesson uses for something
     led.placement = { ...led.placement, rotation: 0, bindings: { C: 'G8', A: 'G9' } };
     const step = buildLessonSteps(target).find(item => item.id === led.id);
     assert.equal(isLessonStepComplete(step, target, current), false);
+});
+
+test('the course starts with the two Start here lessons, and Blink keeps its id and build', () => {
+    const lessons = listLessons();
+    assert.deepEqual(lessons.slice(0, 3).map(lesson => lesson.id), ['meet-the-parts', 'breadboard', 'blink']);
+    assert.ok(lessons.slice(0, 2).every(lesson => lesson.level === 'Start here' && lesson.skippable && lesson.finish));
+    const blinkSteps = buildLessonSteps(getLesson('blink').build()).map(step => step.title);
+    assert.deepEqual(blinkSteps, [
+        'Place the breadboard', 'Place the Arduino Uno', 'Place the resistor', 'Place the red LED',
+        'Wire Arduino GND to the bottom blue − rail', "Wire column 10 (the red LED's short leg) to the bottom blue − rail",
+        'Wire Arduino pin 13 to column 5 (the resistor)',
+    ]);
+});
+
+test('meet the parts closes a loop from 5V to GND with the last wire', () => {
+    const lesson = getLesson('meet-the-parts');
+    const target = lesson.build();
+    const steps = lessonSteps(target, lesson);
+    assert.deepEqual(steps.map(step => step.kind), ['component', 'component', 'component', 'wire', 'wire', 'wire']);
+    assert.equal(target.surfaces.length, 0);
+    assert.equal(steps.at(-1).id, 'w-loop');
+    assert.equal(steps[3].title, 'Wire Arduino 5V to the resistor');
+});
+
+test('a free-standing resistor wired the other way round still counts', () => {
+    const target = getLesson('meet-the-parts').build();
+    const current = structuredClone(target);
+    current.wires.find(item => item.id === 'w-5v').to.pinId = '2';
+    current.wires.find(item => item.id === 'w-loop').from.pinId = '1';
+    const steps = buildLessonSteps(target);
+    assert.equal(lessonProgress(steps, target, current), steps.length);
+    // Halfway through, the last wire's ghost starts at the free end the student left.
+    current.wires = current.wires.filter(item => item.id !== 'w-loop');
+    const ghost = lessonStepGhost(steps.at(-1), target, current);
+    const freeEnd = resolveConnectionWorldPoint(current, componentPinRef('r1', '1'));
+    assert.deepEqual(ghost.from, freeEnd);
+});
+
+test('free parts are shown, and placed by show me, next to wherever the student put the board', () => {
+    const target = getLesson('meet-the-parts').build();
+    const current = createPhysicalProject({ surfaces: [], components: [structuredClone(target.components[0])], wires: [] });
+    current.components[0].placement.position = { x: 100, y: 50 };
+    const steps = buildLessonSteps(target);
+    const resistorStep = steps.find(step => step.id === 'r1');
+    const ghost = lessonStepGhost(resistorStep, target, current);
+    const want = target.components.find(item => item.id === 'r1').placement.position;
+    assert.deepEqual(ghost.component.placement.position, { x: want.x + 70, y: want.y + 36 });
+    let next = 0;
+    lessonStepMutation(resistorStep, target, current, { component: () => `part-${++next}` })(current);
+    assert.deepEqual(current.components.at(-1).placement.position, { x: want.x + 70, y: want.y + 36 });
+});
+
+test('breadboard basics asks the student to find a column, the other half and a power rail first', () => {
+    const lesson = getLesson('breadboard');
+    const target = lesson.build();
+    const steps = lessonSteps(target, lesson);
+    assert.deepEqual(steps.slice(0, 4).map(step => step.kind), ['surface', 'explore', 'explore', 'explore']);
+    const holes = getSurfaceDefinition(target.surfaces[0]);
+    const [column, otherHalf, rail] = steps.slice(1, 4);
+    assert.ok(exploreStepFound(column, holes.getHole('C7')));
+    assert.ok(!exploreStepFound(column, holes.getHole('H7')));
+    assert.ok(exploreStepFound(otherHalf, holes.getHole('H7')));
+    assert.ok(exploreStepFound(rail, holes.getHole('BP4')) && exploreStepFound(rail, holes.getHole('TP4')));
+    assert.ok(!exploreStepFound(rail, holes.getHole('BN4')));
+    // Finding things leaves no trace in the circuit, so the engine never ticks them off by itself.
+    assert.equal(isLessonStepComplete(column, target, target), false);
+    assert.equal(lessonStepGhost(column, target, target), null);
+    assert.equal(lessonStepMutation(column, target, target, {}), null);
 });

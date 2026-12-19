@@ -2,10 +2,13 @@ import { LitElement, html, css } from 'lit';
 import { keyed } from 'lit/directives/keyed.js';
 import { physicalCircuitStore } from '../physical/circuit-store.js';
 import {
-    buildLessonSteps, isLessonStepComplete, lessonStepBounds, lessonStepGhost, lessonStepHint, lessonStepMutation, lessonStepNote,
+    exploreStepFound, isLessonStepComplete, lessonSteps, lessonStepBounds, lessonStepGhost, lessonStepHint, lessonStepMutation, lessonStepNote,
     lessonStepTitle, matchLessonBuild,
 } from '../physical/lessons.js';
 import { validatePhysicalProject } from '../physical/validation.js';
+import { getSurfaceDefinition } from '../physical/breadboard.js';
+import { createPhysicalProject } from '../physical/model.js';
+import { getFootprintDefinition } from '../physical/footprints.js';
 import { getComponentDef } from '../component-library.js';
 import { faIcon } from '../utils/fa-icons.js';
 import { logActivity } from '../persistence/activity-log.js';
@@ -16,7 +19,7 @@ import './circuit-canvas.js';
 // watches the store, ticks steps off as the student builds and tells the
 // canvas which ghost to draw through `elera-lesson-ghost`.
 
-const KIND_LABELS = { surface: 'Breadboard', component: 'Part', power: 'Power wire', ground: 'Ground wire', signal: 'Signal wire' };
+const KIND_LABELS = { surface: 'Breadboard', component: 'Part', power: 'Power wire', ground: 'Ground wire', signal: 'Signal wire', explore: 'Explore' };
 const CODE_TOKENS = /(\/\/.*$)|("(?:[^"\\]|\\.)*")|\b(void|int|const|if|else|for|return|#include)\b|\b(\d+)\b|\b(pinMode|digitalWrite|digitalRead|analogWrite|analogRead|delay|tone|map|setup|loop|Serial|attach|write|println|begin)\b/g;
 
 // What to physically do for each kind of step; the guide checks the result by itself.
@@ -24,7 +27,31 @@ const HOW_TO = {
     surface: 'Drag a breadboard from the Parts library onto the canvas.',
     component: 'Find it in the Parts library (already searched for you) and drag it onto the glowing outline. Facing another way is fine if its legs still connect the same.',
     wire: 'Click one glowing end, then click the other. The wire draws itself.',
+    explore: 'Point at the breadboard on the canvas. On a touch screen, tap a hole.',
 };
+
+// A single part on its own, for the intro's "meet the parts" cards: drawn by the real renderer like every other picture.
+const primerPictures = new Map();
+function primerPicture(definitionId) {
+    if (!primerPictures.has(definitionId)) {
+        // Framed tightly round the part and its legs, so a small resistor fills its card like the board does.
+        const footprint = getFootprintDefinition(`free:${definitionId}`);
+        const box = footprint?.routingBounds || { x: 0, y: 0, width: 10, height: 10 };
+        const xs = [box.x, box.x + box.width, ...(footprint?.pins || []).map(item => item.x)];
+        const ys = [box.y, box.y + box.height, ...(footprint?.pins || []).map(item => item.y)];
+        const pad = Math.max(1.5, (Math.max(...xs) - Math.min(...xs)) * .06);
+        const bounds = { x: Math.min(...xs) - pad, y: Math.min(...ys) - pad,
+            width: Math.max(...xs) - Math.min(...xs) + pad * 2, height: Math.max(...ys) - Math.min(...ys) + pad * 2 };
+        primerPictures.set(definitionId, { bounds, project: createPhysicalProject({
+            surfaces: [],
+            components: [{ id: 'part', definitionId, footprintId: `free:${definitionId}`,
+                properties: definitionId === 'led' ? { color: 'red' } : definitionId === 'resistor' ? { value: '220' } : {},
+                placement: { type: 'free', position: { x: 0, y: 0 }, rotation: 0 } }],
+            wires: [],
+        }) });
+    }
+    return primerPictures.get(definitionId);
+}
 
 function stepKind(step) {
     return step.kind === 'wire' ? step.wireKind : step.kind;
@@ -246,6 +273,27 @@ class LessonGuide extends LitElement {
         .chip { padding: 3px 8px; color: var(--text-muted); border: 1px solid var(--panel-border); border-radius: 4px; font-size: 11px; }
 
         .map { height: 230px; margin: 0 0 14px; border-radius: 4px; overflow: hidden; }
+        .primer { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+        .primer li { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 12px; padding: 6px 10px 6px 6px; background: var(--panel); border: 1px solid var(--panel-border); border-radius: 4px; }
+        .primer circuit-canvas { height: 64px; border-radius: 3px; overflow: hidden; }
+        .primer b { display: block; margin-bottom: 2px; font-size: 13px; }
+        .primer span { color: var(--text-muted); font-size: 12px; line-height: 1.45; }
+        .found {
+            display: flex;
+            gap: 9px;
+            margin-top: 14px;
+            padding: 10px 12px;
+            color: var(--text);
+            background: color-mix(in srgb, var(--accent) 14%, transparent);
+            border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+            border-radius: 4px;
+            font-size: 13px;
+            line-height: 1.5;
+            animation: found-in .25s ease-out;
+        }
+        .found .fa-icon { flex: 0 0 auto; color: var(--accent); margin-top: 2px; }
+        @keyframes found-in { from { opacity: 0; transform: translateY(4px); } }
+        @media (prefers-reduced-motion: reduce) { .found { animation: none; } }
         .finish { position: relative; text-align: center; padding-top: 6px; }
         .finish h3 { font-size: 21px; margin: 0 0 6px; }
         .stats { display: flex; justify-content: center; gap: 18px; margin: 14px 0 4px; color: var(--text-muted); font-size: 11.5px; }
@@ -286,18 +334,22 @@ class LessonGuide extends LitElement {
         this._cursor = -1;
         this._done = [];
         this._skipped = new Set();
+        this._explored = new Set();
         this._attempts = 0;
         this._storeHandler = () => this._evaluate({ fromBuild: true });
+        this._holeHandler = event => this._onHoleHover(event.detail);
     }
 
     connectedCallback() {
         super.connectedCallback();
         physicalCircuitStore.addEventListener('change', this._storeHandler);
+        window.addEventListener('elera-hole-hover', this._holeHandler);
     }
 
     disconnectedCallback() {
         super.disconnectedCallback();
         physicalCircuitStore.removeEventListener('change', this._storeHandler);
+        window.removeEventListener('elera-hole-hover', this._holeHandler);
         clearTimeout(this._advanceTimer);
         this._publishGhost(null);
         if (this._librarySearch) window.dispatchEvent(new CustomEvent('elera-library-search', { detail: '' }));
@@ -305,8 +357,9 @@ class LessonGuide extends LitElement {
 
     willUpdate(changed) {
         if (!changed.has('session')) return;
-        this._steps = this.session ? buildLessonSteps(this.session.target) : [];
+        this._steps = this.session ? lessonSteps(this.session.target, this.session.lesson) : [];
         this._skipped = new Set();
+        this._explored = new Set();
         this._cursor = this.session?.lesson ? -1 : 0;
         this._startedAt = Date.now();
         this._evaluate();
@@ -316,6 +369,19 @@ class LessonGuide extends LitElement {
     updated() {
         this._syncGhost();
         this._syncLibrarySearch();
+        this._syncExploreView();
+    }
+
+    // Explore steps zoom the canvas onto the breadboard so its holes are big enough to point at;
+    // the build steps after them frame the whole circuit again.
+    _syncExploreView() {
+        const exploring = this._steps?.[this._cursor]?.kind === 'explore';
+        if (exploring === Boolean(this._exploreView)) return;
+        this._exploreView = exploring;
+        const target = this.session?.target;
+        if (!target) return;
+        const detail = exploring ? { ...target, components: [], wires: [] } : target;
+        window.dispatchEvent(new CustomEvent('elera-lesson-fit', { detail: structuredClone(detail) }));
     }
 
     // While a part step is open the Parts library shows just that part, so a beginner does not hunt through 60 of them.
@@ -339,7 +405,7 @@ class LessonGuide extends LitElement {
         const current = physicalCircuitStore.project;
         this._match = matchLessonBuild(target, current);
         const wasDone = this._done[this._cursor];
-        this._done = this._steps.map(step => this._skipped.has(step.id)
+        this._done = this._steps.map(step => this._skipped.has(step.id) || this._explored.has(step.id)
             || isLessonStepComplete(step, target, current, this._match));
         const step = this._steps[this._cursor];
         if (!step) return;
@@ -362,6 +428,28 @@ class LessonGuide extends LitElement {
                 this._hint = hint;
             }
         }
+    }
+
+    // Explore steps tick off when the student points at the right kind of hole.
+    // They stay on screen afterwards, so there is time to read what was found.
+    _onHoleHover(ref) {
+        const step = this._steps?.[this._cursor];
+        if (!ref || step?.kind !== 'explore' || this._explored.has(step.id)) return;
+        const surface = physicalCircuitStore.project.surfaces.find(item => item.id === ref.surfaceId);
+        if (!exploreStepFound(step, getSurfaceDefinition(surface)?.getHole(ref.holeId))) return;
+        logActivity('lesson_step_done', { step: this._cursor + 1, of: this._steps.length, kind: 'explore', attempts: 0 });
+        this._explored = new Set([...this._explored, step.id]);
+        this._evaluate();
+        this.requestUpdate();
+    }
+
+    _exploreTask(step) {
+        return this.session.lesson?.explore?.find(task => task.id === step.id) || {};
+    }
+
+    _skipLesson() {
+        logActivity('lesson_skipped', { lessonId: this.session.lesson.id });
+        this.dispatchEvent(new CustomEvent('skip-lesson', { detail: { lessonId: this.session.lesson.id } }));
     }
 
     _goTo(index) {
@@ -470,18 +558,53 @@ class LessonGuide extends LitElement {
                 <div class="card intro">
                     <p class="goal">${lesson.goal}</p>
                     <p class="note">${lesson.explanation}</p>
-                    <div class="section-title">You will need</div>
-                    <ul class="bom">${billOfMaterials(this.session.target).map(([label, count]) => html`<li><b>${count}×</b>${label}</li>`)}</ul>
+                    ${lesson.primer ? html`
+                        <div class="section-title">Meet the parts</div>
+                        <ul class="primer">${lesson.primer.map(item => html`<li>
+                            <circuit-canvas preview role="img" aria-label=${`A ${item.name}`}
+                                .previewProject=${primerPicture(item.part).project} .fitBounds=${primerPicture(item.part).bounds}></circuit-canvas>
+                            <div><b>${item.name}</b><span>${item.text}</span></div>
+                        </li>`)}</ul>` : html`
+                        <div class="section-title">You will need</div>
+                        <ul class="bom">${billOfMaterials(this.session.target).map(([label, count]) => html`<li><b>${count}×</b>${label}</li>`)}</ul>`}
                     <div class="section-title">You will learn</div>
                     <div class="chips">${lesson.concepts.map(concept => html`<span class="chip">${concept}</span>`)}</div>
                 </div>
             </div>
-            <footer><button class="btn primary wide" @click=${() => this._goTo(this._firstOpen())}>${faIcon('play')} Start building</button></footer>
+            <footer>
+                ${lesson.skippable ? html`<button class="btn" @click=${this._skipLesson} title="Go straight to the next lesson">I know this</button>` : ''}
+                <button class="btn primary wide" @click=${() => this._goTo(this._firstOpen())}>${faIcon('play')} Start building</button>
+            </footer>
+        `;
+    }
+
+    _renderExplore(step) {
+        const done = this._done[this._cursor];
+        const task = this._exploreTask(step);
+        const found = this._explored.has(step.id);
+        return html`
+            <div class="scroll">
+                ${keyed(step.id, html`<div class="card explore ${done ? 'success' : ''}">
+                    <span class="kind"><span class="dot"></span>${KIND_LABELS.explore}</span>
+                    ${done ? html`<span class="done-mark" aria-label="Done">${faIcon(found ? 'check' : 'forward')}</span>` : ''}
+                    <h3>${step.title}</h3>
+                    <p class="note">${task.note}</p>
+                    ${found ? html`<div class="found" role="status">${faIcon('lightbulb')}<span>${task.found}</span></div>` : ''}
+                    ${done ? '' : html`<div class="watch"><i></i>${HOW_TO.explore}</div>`}
+                </div>`)}
+            </div>
+            <footer>
+                <button class="btn" ?disabled=${this._cursor === 0} @click=${this._back} aria-label="Previous step">${faIcon('arrowLeft')}</button>
+                ${done
+                    ? html`<button class="btn primary" @click=${() => this._goTo(this._firstOpen())}>Next ${faIcon('arrowRight')}</button>`
+                    : html`<button class="btn" @click=${this._skip}>${faIcon('forward')} Skip</button>`}
+            </footer>
         `;
     }
 
     _renderStep() {
         const step = this._steps[this._cursor];
+        if (step.kind === 'explore') return this._renderExplore(step);
         const done = this._done[this._cursor];
         const kind = stepKind(step);
         const skipped = this._skipped.has(step.id);
@@ -528,8 +651,8 @@ class LessonGuide extends LitElement {
             <div class="scroll">
                 <div class="finish">
                     ${this._renderMap(true)}
-                    <h3>${lesson ? `${lesson.title} built!` : 'Circuit rebuilt!'}</h3>
-                    <p class="note">${lesson ? 'Every part and wire is in the right place. Now give it some code.' : `You rebuilt ${this.session.name || 'the circuit'} step by step.`}</p>
+                    <h3>${lesson?.finish?.title || (lesson ? `${lesson.title} built!` : 'Circuit rebuilt!')}</h3>
+                    <p class="note">${lesson?.finish?.text || (lesson ? 'Every part and wire is in the right place. Now give it some code.' : `You rebuilt ${this.session.name || 'the circuit'} step by step.`)}</p>
                     <div class="stats">
                         <span><b>${this._steps.length}</b>steps</span>
                         <span><b>${this.session.target.wires.length}</b>wires</span>
@@ -539,7 +662,12 @@ class LessonGuide extends LitElement {
                         ${errors ? `${errors} problem${errors === 1 ? '' : 's'} to check in the bar below` : 'No wiring problems found'}</span>
                     ${this._skipped.size ? html`<p class="note">You skipped ${this._skipped.size} step${this._skipped.size === 1 ? '' : 's'}. Use the step list to go back to them.</p>` : ''}
                 </div>
-                ${lesson ? html`
+                ${lesson?.finish ? html`
+                    <button class="btn primary wide" style="margin: 14px 0 0; width: 100%;" @click=${() => this.dispatchEvent(new CustomEvent('open-code', { bubbles: true, composed: true, detail: { run: true } }))}>
+                        ${faIcon('play')} ${lesson.finish.run}</button>
+                    <p class="note" style="text-align: center; margin: 6px 0 0;">The Arduino on the canvas is simulated, so no real board is needed.</p>
+                    <div class="challenge"><b>Up next:</b> ${lesson.finish.next}</div>
+                ` : lesson ? html`
                     <button class="btn primary wide" style="margin: 14px 0 0; width: 100%;" @click=${() => this.dispatchEvent(new CustomEvent('open-code', { bubbles: true, composed: true }))}>
                         ${faIcon('play')} Run the code on this circuit</button>
                     <p class="note" style="text-align: center; margin: 6px 0 0;">No real board needed. You can change the code and see what happens.</p>

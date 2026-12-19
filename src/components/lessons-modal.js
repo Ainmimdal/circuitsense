@@ -1,7 +1,7 @@
 import { LitElement, html, css } from 'lit';
 import { listLessons } from '../lessons/catalog.js';
 import { GOAL_OUTPUTS, GOAL_SENSORS } from '../lessons/goal-build.js';
-import { buildLessonSteps } from '../physical/lessons.js';
+import { lessonSteps } from '../physical/lessons.js';
 import { billOfMaterials } from './lesson-guide.js';
 import { faIcon } from '../utils/fa-icons.js';
 import './circuit-canvas.js';
@@ -17,7 +17,7 @@ function lessons() {
         return {
             lesson,
             target,
-            steps: buildLessonSteps(target).length,
+            steps: lessonSteps(target, lesson).length,
             wires: target.wires.length,
             parts: billOfMaterials(target).filter(([label]) => label !== 'Jumper wires'),
         };
@@ -30,6 +30,7 @@ class LessonsModal extends LitElement {
         open: { type: Boolean, reflect: true },
         canGuideCurrent: { type: Boolean },
         completed: { type: Array },
+        skipped: { type: Array },
         _selected: { state: true },
     };
 
@@ -90,6 +91,8 @@ class LessonsModal extends LitElement {
         .row .meta { grid-column: 1; font-size: 12px; }
         .row .state { grid-row: 1; grid-column: 2; font-size: 12px; }
         .row .state.built { color: var(--accent); }
+        .group { padding: 14px 10px 4px; color: var(--text-muted); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+        .group:first-child { padding-top: 2px; }
         .guide { margin: 0 10px 12px; padding: 12px 10px; border-top: 1px solid var(--panel-border); }
         .guide button {
             display: flex;
@@ -173,6 +176,7 @@ class LessonsModal extends LitElement {
             .course header { order: 1; padding: 16px 56px 10px 16px; }
             ol { order: 2; flex: 0 0 auto; display: flex; gap: 6px; padding: 0 16px 12px; overflow-x: auto; overflow-y: hidden; border-bottom: 1px solid var(--panel-border); }
             ol li { flex: 0 0 auto; }
+            .group { display: none; }
             .row { width: auto; min-width: 132px; padding: 9px 10px; border: 1px solid var(--panel-border); }
             .detail { order: 3; display: block; flex: 0 0 auto; }
             .guide { order: 4; margin: 0 16px; padding: 14px 0; }
@@ -189,6 +193,7 @@ class LessonsModal extends LitElement {
         this.open = false;
         this.canGuideCurrent = false;
         this.completed = [];
+        this.skipped = [];
         this._selected = null;
         this._keyHandler = event => { if (this.open && event.key === 'Escape') this._close(); };
         this.addEventListener('click', () => this._close());
@@ -205,9 +210,10 @@ class LessonsModal extends LitElement {
     }
 
     willUpdate(changed) {
-        // Open on the first lesson the student has not built yet.
+        // Open on the first lesson the student has not built yet (or said they already know).
         if (changed.has('open') && this.open) {
-            this._selected = (lessons().find(item => !this.completed.includes(item.lesson.id)) || lessons()[0]).lesson.id;
+            const seen = [...this.completed, ...(this.skipped || [])];
+            this._selected = (lessons().find(item => !seen.includes(item.lesson.id)) || lessons()[0]).lesson.id;
         }
     }
 
@@ -248,14 +254,17 @@ class LessonsModal extends LitElement {
                         <p class="progress"><b>${built}</b> of <b>${all.length}</b> circuits built</p>
                     </header>
                     <ol @keydown=${this._onListKey}>
-                        ${all.map(entry => {
+                        ${all.map((entry, index) => {
                             const done = this.completed.includes(entry.lesson.id);
-                            return html`<li>
+                            // "Start here" lessons come first, under their own heading, then the projects.
+                            const group = entry.lesson.level === 'Start here' ? 'Start here' : 'Projects';
+                            const heading = index === 0 || (all[index - 1].lesson.level === 'Start here') !== (group === 'Start here');
+                            return html`${heading ? html`<li class="group" aria-hidden="true">${group}</li>` : ''}<li>
                                 <button class="row" data-id=${entry.lesson.id} aria-current=${entry === item ? 'true' : 'false'}
                                     @click=${() => { this._selected = entry.lesson.id; }}
                                     @dblclick=${() => this._start({ lessonId: entry.lesson.id })}>
                                     <span class="name">${entry.lesson.title}</span>
-                                    <span class="meta">${entry.lesson.level} · ${entry.lesson.minutes} min</span>
+                                    <span class="meta">${entry.lesson.level === 'Start here' ? 'No experience needed' : entry.lesson.level} · ${entry.lesson.minutes} min</span>
                                     <span class="state ${done ? 'built' : ''}">${done ? 'Built' : ''}</span>
                                 </button>
                             </li>`;
