@@ -1,14 +1,35 @@
 /**
  * Runs photo pin detection in a Web Worker so the page stays responsive on
  * slow phones and tablets. Where workers are missing or fail, the same work
- * runs on the main thread after the browser has had a chance to paint.
+ * runs on the main thread after the browser has had a chance to paint, with
+ * a much shorter time limit so the page can only pause briefly.
+ *
+ * Every scan ends: the detector gives up after its time limit, a worker that
+ * does not answer in time is stopped, and the caller can cancel at any point.
+ * A scan that gives up answers `{ pins: [], timedOut: true }`, so the builder
+ * can ask the student to place the pins by hand.
  */
-import { detectPhotoPins, findMatchingPins } from './photo-pin-detection.js';
+import { detectPhotoPins, findMatchingPins, SCAN_TIME_LIMIT } from './photo-pin-detection.js';
+
+/** Time a scan may take on the page itself, where it blocks clicks and drawing. */
+export const PAGE_SCAN_TIME_LIMIT = 1500;
+/** Time to wait for the worker before stopping it, on top of the scan's own limit. */
+const WORKER_GRACE = 4000;
+
+const timedOut = () => ({ pins: [], rows: 0, pitch: 0, timedOut: true });
 
 /** One scan: `detect` looks over the whole photo, `match` looks for pins like the one at `seed`. */
-export function runPhotoPinTask({ kind, pixels, width, height, seed }) {
-    if (kind === 'match') return findMatchingPins(pixels, width, height, seed);
-    return detectPhotoPins(pixels, width, height);
+export function runPhotoPinTask({ kind, pixels, width, height, seed, timeLimit = SCAN_TIME_LIMIT }) {
+    if (kind === 'match') return findMatchingPins(pixels, width, height, seed, { timeLimit });
+    return detectPhotoPins(pixels, width, height, { timeLimit });
+}
+
+/** The scan was cancelled by the student or by a newer scan. */
+export class ScanCancelled extends Error {
+    constructor() {
+        super('The pin scan was cancelled.');
+        this.name = 'ScanCancelled';
+    }
 }
 
 function browserWorkerFactory() {
@@ -24,8 +45,14 @@ function nextPaint() {
 }
 
 export class PhotoPinScanner {
-    constructor({ workerFactory = browserWorkerFactory } = {}) {
+    constructor({ workerFactory = browserWorkerFactory, timeLimit = SCAN_TIME_LIMIT, pageTimeLimit = PAGE_SCAN_TIME_LIMIT,
+        workerGrace = WORKER_GRACE } = {}) {
         this._workerFactory = workerFactory;
+        this.timeLimit = timeLimit;
+        this.pageTimeLimit = pageTimeLimit;
+        this.workerGrace = workerGrace;
+        this.broken = false;
+        this.generation = 0;
         this.worker = undefined;
         this.nextId = 1;
         this.pending = new Map();
@@ -40,42 +67,69 @@ export class PhotoPinScanner {
     }
 
     async _run(task) {
+        const generation = this.generation;
         const worker = this._startWorker();
         if (worker) {
             try {
-                return await this._ask(worker, task);
+                return await this._ask(worker, { ...task, timeLimit: this.timeLimit });
             } catch (error) {
+                if (error instanceof ScanCancelled) throw error;
+                if (error?.name === 'ScanWorkerTimeout') return timedOut();
                 // A worker that cannot load (old browser, blocked script) is
                 // not retried; the scan still runs, just on the page itself.
                 console.warn('[Elera] Photo pin worker failed; scanning on the page instead.', error);
+                this.broken = true;
                 this._stopWorker(worker);
             }
         }
         await nextPaint();
-        return runPhotoPinTask(task);
+        if (generation !== this.generation) throw new ScanCancelled();
+        return runPhotoPinTask({ ...task, timeLimit: this.pageTimeLimit });
+    }
+
+    /** Stop every scan in progress; their callers get ScanCancelled. */
+    cancel() {
+        this.generation++;
+        if (this.worker) this._stopWorker(this.worker, new ScanCancelled());
+        else this._failAll(new ScanCancelled());
     }
 
     _startWorker() {
-        if (this.worker !== undefined) return this.worker;
+        if (this.broken) return null;
+        if (this.worker) return this.worker;
         try {
             this.worker = this._workerFactory() || null;
         } catch {
             this.worker = null;
         }
-        if (this.worker) {
-            this.worker.addEventListener('message', event => this._receive(event.data));
-            this.worker.addEventListener('error', event => {
-                event?.preventDefault?.();
-                this._failAll(event?.error || new Error(event?.message || 'Photo pin worker failed.'));
-            });
+        if (!this.worker) {
+            this.broken = true;
+            return null;
         }
-        return this.worker;
+        const worker = this.worker;
+        worker.addEventListener('message', event => this._receive(event.data));
+        worker.addEventListener('error', event => {
+            event?.preventDefault?.();
+            this._failAll(event?.error || new Error(event?.message || 'Photo pin worker failed.'));
+        });
+        return worker;
     }
 
     _ask(worker, task) {
         const id = this.nextId++;
         return new Promise((resolve, reject) => {
-            this.pending.set(id, { resolve, reject });
+            // A worker that stays silent (a stuck scan, a starved slow PC) is
+            // stopped, which also frees the CPU; the next scan starts a fresh one.
+            const timer = setTimeout(() => {
+                const error = new Error('The photo pin worker did not answer in time.');
+                error.name = 'ScanWorkerTimeout';
+                this._stopWorker(worker, error);
+            }, this.timeLimit + this.workerGrace);
+            const done = () => clearTimeout(timer);
+            this.pending.set(id, {
+                resolve: value => { done(); resolve(value); },
+                reject: error => { done(); reject(error); },
+            });
             worker.postMessage({ id, ...task });
         });
     }
@@ -89,19 +143,20 @@ export class PhotoPinScanner {
     }
 
     _failAll(error) {
-        for (const { reject } of this.pending.values()) reject(error);
+        const requests = [...this.pending.values()];
         this.pending.clear();
+        for (const { reject } of requests) reject(error);
     }
 
-    _stopWorker(worker) {
+    _stopWorker(worker, error = new Error('Photo pin worker was stopped.')) {
         if (this.worker !== worker) return;
         worker.terminate?.();
-        this.worker = null;
-        this._failAll(new Error('Photo pin worker was stopped.'));
+        this.worker = undefined;
+        this._failAll(error);
     }
 
     destroy() {
-        if (this.worker) this._stopWorker(this.worker);
+        this.cancel();
     }
 }
 
