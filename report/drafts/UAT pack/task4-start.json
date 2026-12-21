@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 4,
+  "surfaces": [
+    {
+      "id": "breadboard-1",
+      "type": "breadboard",
+      "definitionId": "half-breadboard-400",
+      "transform": {
+        "x": 30,
+        "y": 12,
+        "rotation": 0
+      }
+    }
+  ],
+  "components": [
+    {
+      "id": "uno",
+      "definitionId": "arduino-uno",
+      "footprintId": "free:arduino-uno",
+      "properties": {},
+      "placement": {
+        "type": "free",
+        "position": {
+          "x": 42,
+          "y": 80
+        },
+        "rotation": 0
+      }
+    }
+  ],
+  "wires": [],
+  "properties": {}
+}
