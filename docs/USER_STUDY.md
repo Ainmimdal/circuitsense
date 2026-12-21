@@ -1,6 +1,6 @@
 # Elera beginner user study
 
-Everything needed to run a small usability study of Elera with people who have never built a circuit: the plan, the session script, the tasks, the consent form, the questionnaires and how to score them. Print sections 5 to 8 once per participant.
+Everything needed to run a small usability study of Elera with beginners (the main users) and a few experienced participants who give expert feedback: the plan, the session script, the tasks, the consent form, the questionnaires and how to score them. Print sections 5 to 8 once per participant.
 
 Check your department's requirements before recruiting. Some faculties need supervisor sign-off or an ethics form for any study with human participants, and participants under 18 need a parent's or guardian's consent.
 
@@ -18,8 +18,8 @@ Suggested success targets for the report (adjust with your supervisor): at least
 ## 2. Participants
 
 - **How many:** 8 to 12. Five already expose most usability problems; 8 or more gives steadier averages for the report.
-- **Who:** adults with no electronics experience: never used an Arduino or a breadboard, never used Tinkercad Circuits, Wokwi, Fritzing or Cirkit Designer. Programming experience is fine but record it.
-- **Screening question:** "Have you ever connected parts on a breadboard or programmed an Arduino?" If yes, thank them and do not include them.
+- **Who:** any adult, in two groups. The **beginner group** is the main one: people with no electronics experience (never used an Arduino or a breadboard, or tools such as Tinkercad Circuits, Wokwi, Fritzing or Cirkit Designer). Programming experience is fine but record it. A small **experienced group** (people who study, teach or work with electronics) gives expert feedback on whether the circuits and guidance are correct.
+- **Experience question:** "Have you ever connected parts on a breadboard or programmed an Arduino?" Use the answer to put each participant in a group, not to turn anyone away. Report the two groups separately, and base the beginner claims (Q1, Q4) on the beginner group.
 - Do not use friends who have watched you build Elera.
 
 ## 3. Setup
@@ -71,7 +71,8 @@ You are invited to try a website that teaches beginners to build electronic circ
 - **What you will do:** answer a short questionnaire, build a few simple circuits on a laptop while saying your thoughts aloud, then answer a second questionnaire. It takes about 35 minutes.
 - **Risks:** none beyond normal computer use. Nothing is real hardware; nothing can break.
 - **Voluntary:** taking part is your choice. You may skip any question or stop at any time, without giving a reason and without any consequence. If you stop, tell us whether we may keep what you have given so far.
-- **What we record:** your answers, how long each task took, and the researcher's notes. With your separate permission below, the laptop screen and your voice (not your face).
+- **Who can take part:** any adult, whatever your experience with electronics. Elera is built for complete beginners, so most participants have never wired a circuit. A few participants who know electronics also take part to give expert feedback.
+- **What we record:** your answers, how long each task took, and the researcher's notes. Elera also records what you click and how long each task takes, linked to the test account you create. With your separate permission below, the laptop screen and your voice (not your face).
 - **Privacy:** your name appears only on this form, which is kept apart from your answers. Your answers are labelled with a number (P1, P2 ...). Results are reported as group totals and anonymous quotes in the project report and presentation. Recordings are kept on the researcher's password-protected device and deleted after the project is graded.
 - **Benefit:** no payment. You may learn a little about electronics.
 

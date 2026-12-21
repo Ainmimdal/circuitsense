@@ -33,16 +33,18 @@ function createEleraUat() {
   var consent = FormApp.create('Elera user test: consent form');
   consent.setDescription(
     'Study: Usability of Elera, a web-based Arduino circuit builder. Final Year Project, Kulliyyah of ICT, IIUM.\n\n' +
+    'Purpose: to find out whether people who are new to electronics can use Elera to build a working Arduino circuit, and to get feedback on the design from people who already know electronics.\n\n' +
+    'Who can take part: any adult, whatever your experience with electronics. Elera is built for complete beginners, so most participants have never wired a circuit. A few participants who study or work with electronics also take part to give expert feedback. Both are welcome, and there is no right level of experience.\n\n' +
     'What you will do: join a Google Meet call, answer a short questionnaire, try five short tasks on the Elera website on your own laptop while sharing your screen and saying your thoughts aloud, then answer a second questionnaire. It takes about 30 minutes.\n\n' +
     'Risks: none beyond normal computer use. Nothing is real hardware, so nothing can break.\n\n' +
     'Voluntary: taking part is your choice. You may skip any question or stop at any time, without giving a reason and without any consequence.\n\n' +
-    'What we record: your answers, how long each task took, and the researcher\'s notes. With your separate permission below, a recording of your shared screen and your voice (not your camera).\n\n' +
+    'What we record: your answers, how long each task took, and the researcher\'s notes. Elera also records what you click and how long each task takes, linked to the test account you create. With your separate permission below, a recording of your shared screen and your voice (not your camera).\n\n' +
     'Privacy: your name is kept only in this form, apart from your answers. Your answers are labelled with a number (P1, P2 ...). Results are reported as group totals and anonymous quotes in the project report. Recordings are deleted after the project is graded.\n\n' +
     'Benefit: no payment. You may learn a little about electronics.');
   consent.setCollectEmail(false);
   consent.addTextItem().setTitle('Full name').setRequired(true);
   consent.addTextItem().setTitle(participant).setRequired(true);
-  consent.addCheckboxItem().setTitle('I have read and understood the information above and had my questions answered.')
+  consent.addCheckboxItem().setTitle('I have read and understood the information above, including that Elera records my clicks and task times, and had my questions answered.')
     .setChoiceValues(['Yes']).setRequired(true);
   consent.addCheckboxItem().setTitle('I am 18 or older and agree to take part.')
     .setChoiceValues(['Yes']).setRequired(true);
@@ -52,8 +54,8 @@ function createEleraUat() {
     .setChoiceValues(['Yes', 'No']).setRequired(true);
   consent.addMultipleChoiceItem()
     .setTitle('Have you ever connected parts on a breadboard or programmed an Arduino?')
-    .setHelpText('This study is for people who have not. If you answer Yes, thank you, but you will not be included.')
-    .setChoiceValues(['No', 'Yes']).setRequired(true);
+    .setHelpText('Any answer is fine. It only tells us whether your results go in the beginner group or the experienced group.')
+    .setChoiceValues(['No, never', 'Yes, a little', 'Yes, I study or work with electronics']).setRequired(true);
   consent.setConfirmationMessage('Thank you. Please go back to the Google Meet call.');
 
   // ---------- Form 2: before the tasks ----------
