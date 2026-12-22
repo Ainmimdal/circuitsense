@@ -20,7 +20,7 @@ const MAX_OUTPUT_TOKENS = 8192;
 const TIMEOUT_MS = 30_000;
 // Free models sometimes sit in a queue for a long time. After this wait the next model is asked too,
 // and the first good answer wins.
-const HEDGE_AFTER_MS = 5_000;
+const HEDGE_AFTER_MS = 2_500;
 // A model that said "too many requests" is asked last for this long, so the next request does not wait on it.
 const BUSY_MS = 30_000;
 const busyUntil = new Map();
