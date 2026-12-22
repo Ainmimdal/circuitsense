@@ -71,7 +71,7 @@ npm run preview   # serve the production build
 
 Open the settings dialog (the gear icon in the toolbar, or the settings link in the AI panel), go to **AI Keys**, choose DeepSeek, Gemini, OpenAI, OpenRouter or a custom OpenAI-compatible endpoint, enter a model and API key, and press **Test**. The key is kept in `sessionStorage` for the current tab and sent directly from the browser to the provider; other AI preferences are saved in `localStorage`.
 
-The assistant uses the real component catalog and controller-pin metadata, and calls separate Auto Wire, Arrange Components, Route Wires, history and validation tools. The toolbar's **Auto Layout** button still runs Auto Wire, arrangement and routing together. See [docs/AI_AGENT.md](docs/AI_AGENT.md).
+The assistant only says what to change. Elera's engine plans the parts, pins, resistors and layout, checks the result, and shows it in plain words before anything is applied. The toolbar's **Auto Layout** button still runs Auto Wire, arrangement and routing together. See [docs/AI_AGENT.md](docs/AI_AGENT.md).
 
 ## Importing Fritzing parts
 

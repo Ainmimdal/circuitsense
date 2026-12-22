@@ -15,7 +15,7 @@ From the moment Elera opens, `src/persistence/activity-log.js` records timestamp
 | Checks | `validation` (each change in the bar's errors, warnings and notes), `message_shown` (every toast) |
 | Lessons | `lessons_opened`, `lesson_started`, `lesson_step_done`, `lesson_hint_shown`, `lesson_show_me`, `lesson_step_skipped`, `lesson_completed`, `lesson_closed` |
 | Code | `code_panel_opened`, `run_pressed`, `run_started`, `run_failed` (circuit, compile or start), `run_stopped` |
-| AI | `ai_panel_opened`, `ai_request`, `ai_reply`, `ai_error`, `ai_change_applied`, `ai_change_rejected` |
+| AI | `ai_panel_opened`, `ai_request`, `ai_reply`, `ai_error`, `ai_change_applied`, `ai_change_rejected`, `ai_retry` (the model's plan could not be made and it tried again; the tester does not see this) |
 | Part builder | `part_builder_opened`, `custom_part_created`, `custom_part_updated`, `part_builder_closed` |
 
 Events are kept in `localStorage` first and uploaded to the Supabase `uat_events` table every few seconds once someone is signed in (events from before sign-in go up with that account). A failed upload stays on the device and retries; a batch sent twice is stored once.

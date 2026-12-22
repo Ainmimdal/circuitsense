@@ -18,17 +18,27 @@ Tools are defined once in the OpenAI function-tool JSON schema. OpenAI uses the 
 
 A provider key is valid only for its own endpoint. A custom provider must implement Chat Completions messages, function tools, assistant `tool_calls`, and tool-result messages. HTTPS is required except for localhost development endpoints.
 
+## Division of work
+
+**The model says what the student wants; Elera works out how.** Holes, power, ground, resistors, layout and pin rules are decided by the engine, which is exact and takes a fraction of a second. The model only turns the student's words into one short request, which is the part it is good at. "Add an LED on pin 9" is this one call:
+
+```json
+{ "add": [{ "part": "led", "id": "led1" }], "wires": ["led1.A to uno.9"], "reply": "I added an LED on pin 9." }
+```
+
+Until 22 December 2026 the model had 14 low-level tools (look up parts, build, arrange, validate and so on). A simple LED took four or more model calls, and a pin written as `D9` or `GND` failed because the board calls them `9` and `GND.1`.
+
 ## Runtime flow
 
 1. `ai-assistant` loads provider configuration and the tab-scoped key.
-2. `EleraAiAgent` supplies stable system instructions and JSON-schema tool definitions first. The changing project snapshot and latest user message are appended later so matching-prefix caches remain useful.
-3. The provider returns an assistant message or one or more function calls.
-4. The agent validates each tool name and argument object.
-5. Read-only tools run immediately. Mutations follow the configured action mode.
-6. Elera sends structured tool results back to the provider.
-7. The loop stops at a final assistant response, cancellation, a repeated-call guard, or the user-configured tool-round limit. When the limit is reached, Elera makes one final request with tools disabled so the user receives a progress summary.
+2. `EleraAiAgent` sends stable instructions, which include the whole parts library (about 2,000 characters), and the tool definitions. The project snapshot, with the board's pin names and the pins in use, and the student's message come after them, so matching-prefix caches stay useful.
+3. The model answers in text (a question) or calls a tool (a change).
+4. The tool's `prepare` step works the whole change out on a copy of the project and validates it, before the student is asked. If it cannot be made, the model gets an error that names the pins or parts that would work and tries again (`tool-retry`); the student sees no failed step. After three failures the model explains instead.
+5. The student sees the change in plain words with **Apply change** and **Reject** (action modes below).
+6. The change is applied as one undo step. The `reply` that came with the call is shown, with any note or warning from Elera, so a request that worked needs no second model call. A request for a circuit and code goes on until both are done.
+7. The loop also stops on cancellation, a repeated-call guard, or the configured tool-round limit, which reserves one final request with tools disabled for a summary.
 
-Provider-specific raw output steps are preserved in the active transport state's recovery buffer. The canonical transcript remains provider-neutral, while an expired native continuation can still be replayed with required reasoning or thought-signature items.
+Provider-specific raw output steps are preserved in the active transport state's recovery buffer. The canonical transcript remains provider-neutral, while an expired native continuation can still be replayed with required reasoning or thought-signature items. When Elera closes a request itself, the provider's continuation is dropped and the next request sends the bounded transcript.
 
 ## Current-chat memory and token cost
 
@@ -42,48 +52,43 @@ Provider usage objects are normalized into input, cached input, cache-write, out
 
 ## Elera tools
 
-- `list_available_components`: resolves up to 24 component searches in one batched call and exposes exact IDs and pins. The full catalog is deliberately omitted from the system prompt to avoid resending it on every provider request.
-- `inspect_circuit`: returns current semantic instances, surfaces, wires, and validation.
-- `build_circuit`: the preferred way to build. One call places every new part (each referred to by a short `ref`) and makes every connection, in one transaction and one undo step. Breadboard parts get rows of their own (`firstIsolatedMount`), wires to mounted legs go into free holes in the same row, and the result carries the new instance IDs and the validation. Any rejected part or connection leaves the project unchanged.
-- `place_components`: atomically creates valid physical component instances and attempts legal breadboard mounting.
-- `delete_components`: removes named instances and attached wires atomically.
-- `find_compatible_pins`: batches named capability requirements and returns authoritative candidates without allocating them.
-- `inspect_pin_usage`: returns a compact controller pin budget with capabilities, current connections, and constraints.
-- `connect_pins`: validates exact instance/pin references against endpoint intent and controller capabilities, rejecting the whole mutation on incompatibility. A wire to a breadboard-mounted leg is plugged into the nearest free hole in the same connected row (reported as `breadboardHoles`), and connections the breadboard already makes are skipped.
-- `auto_wire`: invokes the metadata-driven transactional Auto Wire engine.
-- `arrange_components`: changes component and board positions only; it never invokes Auto Wire or changes semantic endpoints.
-- `route_wires`: resets and routes existing connections without changing topology or placement.
-- `validate_circuit`: invokes deterministic physical validation.
+- `change_circuit`: every circuit change of a request in one call: `add`, `wires`, `remove`, `disconnect`, `set` (color, value), `auto_wire`, `tidy`, and the `reply` for the student.
+- `write_sketch`, `read_sketch`: the Code tab.
 - `undo_last_change`: uses editor history.
-- `clear_circuit`: retains surfaces and always requires confirmation.
+- `clear_circuit`: keeps the breadboards and always asks for confirmation.
 
-Controller pin capabilities are derived from the same `autoWirePins` inventory used by the component library, Auto Wire, generated physical footprints, and connection validation. Direction and UART capabilities extend the existing `DIGITAL`, `ANALOG`, `PWM`, `I2C_*`, `VCC`, and `GND` vocabulary. Board-specific concerns such as input-only, boot-strap, and reserved serial pins are annotations on that inventory, not an AI-only pin database.
+`src/ai/circuit-change.js` turns a `change_circuit` request into a finished project (`planCircuitChange`):
 
-For normal AI construction, the model is instructed to:
+- `src/ai/part-names.js` reads names the way a beginner or a small model writes them (`D9`, `pin 9`, `GND`, `anode`, `button`) and matches them to the real part and pin ids.
+- `planWiredProject` in `src/physical/automation.js`, the planner behind Auto Wire and Auto Layout, wires the parts. The pins the student chose go in as `requestedPins` and are kept; every other pin is picked for them.
+- An LED's resistor and a missing Arduino are added. A new circuit is arranged; one that already has parts keeps them where they are unless `tidy` is set.
+- A change that would bring a new validation error is refused. Warnings are allowed and told to the student.
 
-1. Resolve every unknown part with one batched `list_available_components` call.
-2. Choose exact controller pins itself (batching doubts through `find_compatible_pins`).
-3. Build the whole circuit with one `build_circuit` call; `place_components` and `connect_pins` are for piece-by-piece changes to an existing circuit.
-4. Read the validation in the `build_circuit` result. With zero errors, run `arrange_components` once and report; warnings remain reportable but non-blocking. With errors, fix only those instead of deleting and rebuilding.
+Controller pin capabilities come from the same `autoWirePins` inventory used by the component library, Auto Wire, physical footprints and connection validation. There is no AI-only pin database.
 
-A typical LED-and-resistor request therefore takes three tool calls: lookup, build, arrange. Before `build_circuit` (December 2026 UAT round one) the free model took about 20.
+## Measuring it
 
-The governing rule is: **determine circuit topology first; optimize physical presentation afterward.** `auto_wire` remains available when the user explicitly asks for automatic wiring or the model intentionally chooses the deterministic helper.
+`scripts/ai-benchmark.mjs` runs real requests through the real agent and a real model, and checks the resulting circuit pin by pin:
 
-These AI-facing stages are intentionally separate from the normal editor's user-facing **Auto Layout** button. That convenience command continues to compose Auto Wire, arrangement, and routing in one transaction.
+```bash
+node scripts/ai-benchmark.mjs --runs 4                  # against the live site's free model
+node scripts/ai-benchmark.mjs --case led-pin-9 --runs 10
+```
+
+It prints how many circuits came out right, the time, the model calls and the failed steps. Run it before and after a change to the prompt, the tools or the relay.
 
 ## Action modes
 
 - **Explain before acting** and **Ask before modifying circuit** show Apply/Reject controls on the first change of a request; one Apply covers the rest of that request, and `clear_circuit` always asks again.
 - A Reject ends the whole request: the agent answers any other tool calls in that reply as not run, asks the model nothing more, and shows a fixed message (`REJECTED_REQUEST_TEXT`). The model therefore cannot make a rejected change another way, such as deleting parts after a rejected clear.
-- **Suggest only** reports proposed mutations to the model without executing them.
+- **Suggest only** lists the change in plain words and applies nothing.
 - **Auto-apply safe fixes** executes ordinary mutations immediately. `clear_circuit` still requires confirmation.
 
 ## Key handling and deployment
 
 Non-secret preferences are stored in `localStorage`. The API key is stored in `sessionStorage`, so it is removed when the browser tab session ends. The key is sent directly from the browser to the selected provider and is never included in model messages or tool results.
 
-The BYOK tool-round budget is configurable from 5 to 50 and defaults to 20. Repeated identical catalog queries receive a compact cached response, while the hard ceiling still protects the browser from an unbounded agent loop.
+The BYOK tool-round budget is configurable from 5 to 50 and defaults to 20. Most requests use one; the ceiling protects the browser from an unbounded loop.
 
 This direct-browser BYOK design is suitable for a local FYP prototype. A production deployment should replace it with a server-side relay, authentication, rate limits, encrypted secret storage, provider allow-lists, audit logging, and per-user quotas.
 
@@ -94,4 +99,4 @@ This direct-browser BYOK design is suitable for a local FYP prototype. A product
 - Register additional circuit capabilities in `src/ai/tools.js`; keep decisions in pure engine services and mutations transactional.
 - Keep UI event rendering and approvals in `src/components/ai-assistant.js`.
 
-Regression coverage is in `test/ai-agent.test.js`.
+Regression coverage is in `test/ai-agent.test.js` (the agent) and `test/ai-circuit-change.test.js` (the planner).

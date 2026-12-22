@@ -19,7 +19,6 @@ import {
     normalizeTokenUsage,
     requestChatCompletion,
 } from '../src/ai/providers.js';
-import { createEleraToolRegistry } from '../src/ai/tools.js';
 import { PhysicalCircuitStore } from '../src/physical/circuit-store.js';
 import { ConnectivityResolver } from '../src/physical/connectivity.js';
 import { validatePhysicalProject } from '../src/physical/validation.js';
@@ -342,478 +341,156 @@ test('provider adapter returns useful API errors', async () => {
     );
 });
 
-test('Elera tool registry places parts atomically and Auto Wire uses the physical store', async () => {
-    const store = emptyStore();
-    const registry = createEleraToolRegistry(store);
-    const placed = await registry.get('place_components').execute({
-        mount_on_breadboard: false,
-        components: [{ component_id: 'arduino-uno' }, { component_id: 'led' }],
-    });
-    assert.equal(placed.status, 'success');
-    assert.equal(store.project.components.length, 2);
-    assert.equal(store.history.length, 2);
+// A reply that calls tools, the way a provider returns it.
+const toolReply = (...calls) => ({ message: { role: 'assistant', content: null, tool_calls: calls.map(([name, args], index) => ({
+    id: `${name}-${index}`, type: 'function', function: { name, arguments: typeof args === 'string' ? args : JSON.stringify(args) },
+})) } });
+const textReply = content => ({ message: { role: 'assistant', content } });
 
-    const wired = await registry.get('auto_wire').execute({});
-    assert.equal(wired.status, 'success');
-    assert.ok(store.project.wires.length >= 2);
-    assert.ok(store.project.components.some(component => component.definitionId === 'resistor'));
-});
-
-test('component discovery resolves multiple required parts in one batched call', async () => {
-    const registry = createEleraToolRegistry(emptyStore());
-    const result = await registry.get('list_available_components').execute({
-        queries: ['Arduino Uno', 'LED', '220Ω resistor'],
-    });
-
-    assert.deepEqual(result.queries.map(item => item.query), ['Arduino Uno', 'LED', '220Ω resistor']);
-    assert.ok(result.components.some(component => component.componentId === 'arduino-uno'));
-    assert.ok(result.components.some(component => component.componentId === 'led'));
-    assert.ok(result.components.some(component => component.componentId === 'resistor'));
-});
-
-test('system prompt omits the full catalog and instructs one batched component lookup', () => {
-    const prompt = buildEleraSystemPrompt(emptyStore(), { apiKey: 'key' });
-    const projectContext = buildEleraProjectContext(emptyStore(), { apiKey: 'key' });
-
-    assert.doesNotMatch(prompt, /Available component summary/);
-    assert.doesNotMatch(prompt, /arduino-mega/);
-    assert.doesNotMatch(prompt, /Current Elera project context/);
-    assert.match(prompt, /one list_available_components call using its queries array/);
-    assert.match(prompt, /never call it once per component/i);
-    assert.match(projectContext, /Current Elera project context/);
-    assert.match(projectContext, /Parts: none/);
-});
-
-test('AI-selected semantic connections survive layout and route-only cleanup unchanged', async () => {
-    const store = emptyStore();
-    const registry = createEleraToolRegistry(store);
-    const placed = await registry.get('place_components').execute({
-        mount_on_breadboard: false,
-        components: [{ component_id: 'arduino-uno' }, { component_id: 'servo' }],
-    });
-    const [controller, servo] = placed.placed.map(item => item.instanceId);
-    await registry.get('connect_pins').execute({ connections: [{
-        from_instance_id: controller, from_pin: '9',
-        to_instance_id: servo, to_pin: 'PWM',
-    }] });
-    const semanticBefore = store.project.wires.map(wire => ({ from: wire.from, to: wire.to }));
-
-    await registry.get('arrange_components').execute({});
-    await registry.get('route_wires').execute({});
-
-    assert.deepEqual(store.project.wires.map(wire => ({ from: wire.from, to: wire.to })), semanticBefore);
-});
-
-test('connect_pins rejects an MCU pin that cannot satisfy the endpoint capability atomically', async () => {
-    const store = emptyStore();
-    const registry = createEleraToolRegistry(store);
-    const placed = await registry.get('place_components').execute({
-        mount_on_breadboard: false,
-        components: [{ component_id: 'esp32-devkit-v1' }, { component_id: 'servo' }],
-    });
-    const [controller, servo] = placed.placed.map(item => item.instanceId);
-    const historyBefore = store.history.length;
-
-    assert.throws(() => registry.get('connect_pins').execute({ connections: [{
-        from_instance_id: controller, from_pin: 'D34',
-        to_instance_id: servo, to_pin: 'PWM',
-    }] }), /PWM|output/i);
-
-    assert.equal(store.project.wires.length, 0);
-    assert.equal(store.history.length, historyBefore);
-});
-
-test('connect_pins puts a wire to a breadboard leg into a free hole in the same row', async () => {
-    const store = emptyStore();
-    const registry = createEleraToolRegistry(store);
-    const placed = await registry.get('place_components').execute({
-        components: [{ component_id: 'arduino-uno' }, { component_id: 'led' }, { component_id: 'resistor' }],
-    });
-    const [uno, led, resistor] = placed.placed.map(item => item.instanceId);
-    const ledPart = store.project.components.find(component => component.id === led);
-    assert.equal(ledPart.placement.type, 'surface');
-
-    const result = await registry.get('connect_pins').execute({ connections: [
-        { from_instance_id: uno, from_pin: '13', to_instance_id: resistor, to_pin: '1' },
-        { from_instance_id: resistor, from_pin: '2', to_instance_id: led, to_pin: 'A' },
-        { from_instance_id: led, from_pin: 'C', to_instance_id: uno, to_pin: 'GND.1' },
-    ] });
-
-    assert.equal(result.status, 'success');
-    assert.equal(result.addedWireIds.length, 3);
-    assert.equal(result.breadboardHoles.length, 2);
-    for (const item of result.breadboardHoles) {
-        assert.equal(item.legHole, ledPart.placement.bindings[item.pinId]);
-        assert.notEqual(item.wireHole, item.legHole);
-        assert.equal(item.wireHole.replace(/^[A-Z]+/, ''), item.legHole.replace(/^[A-Z]+/, ''), 'same connected row');
-    }
-    assert.match(result.breadboardNote, /same connected row/);
-    assert.ok(!store.project.wires.some(wire => [wire.from, wire.to].some(ref => ref.componentId === led)),
-        'no wire ends on a mounted leg');
-    assert.deepEqual(validatePhysicalProject(store.project).errors.filter(issue => issue.id.startsWith('occupied:')), []);
-    const nets = new ConnectivityResolver(store.project);
-    assert.ok(nets.areConnected({ type: 'component-pin', componentId: resistor, pinId: '2' }, { type: 'component-pin', componentId: led, pinId: 'A' }));
-    assert.ok(nets.areConnected({ type: 'component-pin', componentId: uno, pinId: 'GND.1' }, { type: 'component-pin', componentId: led, pinId: 'C' }));
-    assert.equal(store.history.length, 3, 'placing and wiring took one undo step each');
-
-    const again = await registry.get('connect_pins').execute({ connections: [
-        { from_instance_id: led, from_pin: 'C', to_instance_id: uno, to_pin: 'GND.1' },
-    ] });
-    assert.equal(again.addedWireIds.length, 0, 'an existing connection is not wired twice');
-});
-
-test('connect_pins names an empty row when a leg row has no free hole', async () => {
-    const store = emptyStore();
-    const registry = createEleraToolRegistry(store);
-    const placed = await registry.get('place_components').execute({
-        components: [{ component_id: 'arduino-uno' }, { component_id: 'led' }],
-    });
-    const [uno, led] = placed.placed.map(item => item.instanceId);
-    const ledPart = store.project.components.find(component => component.id === led);
-    const surfaceId = ledPart.placement.surfaceId;
-    const column = ledPart.placement.bindings.C.replace(/^[A-Z]+/, '');
-    store.transaction('fill-row', project => {
-        ['A', 'B', 'C', 'D', 'E'].filter(row => `${row}${column}` !== ledPart.placement.bindings.C).forEach((row, index) => {
-            project.wires.push({
-                id: `filler-${index}`,
-                from: { type: 'surface-hole', surfaceId, holeId: `${row}${column}` },
-                to: { type: 'surface-hole', surfaceId, holeId: `J${20 + index}` },
-                route: { mode: 'auto', waypoints: [] }, color: '#22d3ee', properties: {},
-            });
-        });
-    });
-    const wiresBefore = store.project.wires.length;
-
-    assert.throws(() => registry.get('connect_pins').execute({ connections: [
-        { from_instance_id: led, from_pin: 'C', to_instance_id: uno, to_pin: 'GND.1' },
-    ] }), /no free hole for a wire\. Breadboard hole [A-J]\d+ is in an empty row/);
-    assert.equal(store.project.wires.length, wiresBefore);
-});
-
-test('build_circuit places and wires a whole circuit in one call and one undo step', async () => {
-    const store = emptyStore();
-    const registry = createEleraToolRegistry(store);
-    const historyBefore = store.history.length;
-    const result = await registry.get('build_circuit').execute({
-        parts: [
-            { ref: 'uno', component_id: 'arduino-uno' },
-            { ref: 'led1', component_id: 'led' },
-            { ref: 'r1', component_id: 'resistor' },
-            { ref: 'led2', component_id: 'led' },
-        ],
-        connections: [
-            { from: 'uno', from_pin: '13', to: 'r1', to_pin: '1' },
-            { from: 'r1', from_pin: '2', to: 'led1', to_pin: 'A' },
-            { from: 'led1', from_pin: 'C', to: 'uno', to_pin: 'GND.1' },
-            { from: 'uno', from_pin: '12', to: 'led2', to_pin: 'A' },
-        ],
-    });
-
-    assert.equal(result.status, 'success');
-    assert.equal(store.history.length, historyBefore + 1);
-    assert.equal(store.project.components.length, 4);
-    assert.equal(result.addedWireIds.length, 4);
-    assert.equal(result.validation.valid, true);
-    const byRef = Object.fromEntries(result.placed.map(item => [item.ref, item]));
-    assert.equal(byRef.led1.mounted, true);
-    assert.equal(byRef.led2.mounted, true);
-    const rows = holes => Object.values(holes).map(hole => hole.replace(/^[A-Z]+/, ''));
-    assert.ok(!rows(byRef.led1.holes).some(row => rows(byRef.led2.holes).includes(row)),
-        'each LED gets rows of its own');
-    const nets = new ConnectivityResolver(store.project);
-    const pin = (ref, pinId) => ({ type: 'component-pin', componentId: byRef[ref].instanceId, pinId });
-    assert.ok(nets.areConnected(pin('uno', '13'), pin('r1', '1')));
-    assert.ok(nets.areConnected(pin('r1', '2'), pin('led1', 'A')));
-    assert.ok(nets.areConnected(pin('led1', 'C'), pin('uno', 'GND.1')));
-    assert.ok(!nets.areConnected(pin('led1', 'A'), pin('led2', 'A')));
-
-    await registry.get('arrange_components').execute({});
-    assert.equal(validatePhysicalProject(store.project).errors.length, 0, 'layout keeps the build valid');
-});
-
-test('build_circuit changes nothing when one connection is not allowed', async () => {
-    const store = emptyStore();
-    const registry = createEleraToolRegistry(store);
-    const historyBefore = store.history.length;
-    await assert.rejects(() => registry.get('build_circuit').execute({
-        parts: [{ ref: 'esp', component_id: 'esp32-devkit-v1' }, { ref: 'servo1', component_id: 'servo' }],
-        connections: [{ from: 'esp', from_pin: 'D34', to: 'servo1', to_pin: 'PWM' }],
-    }), /PWM|output/i);
-    await assert.rejects(() => registry.get('build_circuit').execute({
-        parts: [{ ref: 'led1', component_id: 'led' }],
-        connections: [{ from: 'led1', from_pin: 'A', to: 'nothing', to_pin: '1' }],
-    }), /neither a ref in parts nor an existing instance ID/);
-    assert.equal(store.project.components.length, 0);
-    assert.equal(store.project.wires.length, 0);
-    assert.equal(store.history.length, historyBefore);
-});
-
-test('system prompt sends a new build through one build_circuit call', () => {
-    const prompt = buildEleraSystemPrompt(emptyStore(), { apiKey: 'key' });
-    assert.match(prompt, /ONE build_circuit call/);
-    assert.match(prompt, /never delete or move parts to make room for a wire/);
-    assert.ok(createEleraToolRegistry(emptyStore()).get('build_circuit').mutating);
-});
-
-test('find_compatible_pins batches requirements and narrows authoritative MCU candidates', async () => {
-    const store = emptyStore();
-    const registry = createEleraToolRegistry(store);
-    const placed = await registry.get('place_components').execute({
-        mount_on_breadboard: false,
-        components: [{ component_id: 'arduino-uno' }],
-    });
-    const controller = placed.placed[0].instanceId;
-
-    const result = await registry.get('find_compatible_pins').execute({
-        instance_id: controller,
-        requirements: [
-            { id: 'motor_pwm', capabilities: ['PWM', 'DIGITAL_OUTPUT'] },
-            { id: 'potentiometer', capabilities: ['ANALOG'] },
-            { id: 'serial_rx', capabilities: ['UART_RX'] },
-        ],
-    });
-
-    assert.deepEqual(result.candidates.motor_pwm.map(pin => pin.pinId), ['3', '5', '6', '9', '10', '11']);
-    assert.deepEqual(result.candidates.potentiometer.map(pin => pin.pinId), ['A0', 'A1', 'A2', 'A3', 'A4', 'A5']);
-    assert.deepEqual(result.candidates.serial_rx.map(pin => pin.pinId), ['0']);
-});
-
-test('inspect_pin_usage reports controller capabilities, constraints, and current connections', async () => {
-    const store = emptyStore();
-    const registry = createEleraToolRegistry(store);
-    const placed = await registry.get('place_components').execute({
-        mount_on_breadboard: false,
-        components: [{ component_id: 'arduino-uno' }, { component_id: 'servo' }],
-    });
-    const [controller, servo] = placed.placed.map(item => item.instanceId);
-    await registry.get('connect_pins').execute({ connections: [{
-        from_instance_id: controller, from_pin: '9',
-        to_instance_id: servo, to_pin: 'PWM',
-    }] });
-
-    const usage = await registry.get('inspect_pin_usage').execute({ instance_id: controller });
-    const pin9 = usage.pins.find(pin => pin.pinId === '9');
-    const serialRx = usage.pins.find(pin => pin.pinId === '0');
-    assert.ok(pin9.capabilities.includes('PWM'));
-    assert.deepEqual(pin9.usage, [{ instanceId: servo, pinId: 'PWM' }]);
-    assert.ok(serialRx.capabilities.includes('UART_RX'));
-    assert.ok(serialRx.constraints.some(constraint => constraint.type === 'serial_reserved'));
-});
-
-test('agent executes an approved model tool call and returns its result to the model', async () => {
-    const store = emptyStore();
-    const requests = [];
-    let round = 0;
-    const request = async (_settings, options) => {
-        requests.push(options);
-        round++;
-        if (round === 1) {
-            return { message: {
-                role: 'assistant', content: null,
-                tool_calls: [{
-                    id: 'call-place', type: 'function',
-                    function: { name: 'place_components', arguments: JSON.stringify({ components: [{ component_id: 'arduino-uno' }] }) },
-                }],
-            } };
-        }
-        return { message: { role: 'assistant', content: 'Arduino Uno placed.' } };
-    };
-    const approvals = [];
-    const events = [];
+// An agent whose model gives these replies in order.
+function scriptedAgent(replies, { store = emptyStore(), settings = {}, approve = async () => true, ...options } = {}) {
+    const requests = [], events = [], approvals = [];
     const agent = new EleraAiAgent({
         store,
-        settings: { provider: 'deepseek', model: 'test', apiKey: 'key', actionMode: 'ask-before-apply' },
-        request,
-        approve: async approval => { approvals.push(approval); return true; },
+        settings: { provider: 'free', actionMode: 'ask-before-apply', ...settings },
+        request: async (_settings, request) => {
+            requests.push(structuredClone({ messages: request.messages, tools: request.tools }));
+            return replies.shift() || textReply('Done.');
+        },
+        approve: async approval => { approvals.push(approval); return approve(approval); },
         onEvent: event => events.push(event),
+        ...options,
     });
+    return { agent, store, requests, events, approvals };
+}
+const connected = (store, a, b) => {
+    const ref = text => ({ type: 'component-pin', componentId: text.split('.')[0], pinId: text.split('.').slice(1).join('.') });
+    return new ConnectivityResolver(store.project).areConnected(ref(a), ref(b));
+};
+const partOf = (store, definitionId) => store.project.components.find(component => component.definitionId === definitionId)?.id;
+const LED_ON_9 = { add: [{ part: 'led', id: 'led1' }], wires: ['led1.A to uno.9'], reply: 'I added an LED on pin 9.' };
 
-    const result = await agent.run('Place an Arduino Uno');
-    assert.equal(result.text, 'Arduino Uno placed.');
-    assert.equal(store.project.components.length, 1);
+test('"add an LED on pin 9" takes one model call, one approval in plain words and one undo step', async () => {
+    const { agent, store, requests, events, approvals } = scriptedAgent([toolReply(['change_circuit', LED_ON_9])]);
+    const historyBefore = store.history.length;
+    const result = await agent.run('Add an LED on pin 9');
+
+    assert.equal(requests.length, 1);
+    assert.match(result.text, /^I added an LED on pin 9\./);
     assert.equal(approvals.length, 1);
-    assert.equal(approvals[0].name, 'place_components');
-    assert.ok(requests[1].messages.some(message => message.role === 'tool' && message.tool_call_id === 'call-place'));
+    assert.ok(approvals[0].preview.some(line => /LED/.test(line)) && approvals[0].preview.some(line => /pin 9/.test(line)));
+    assert.equal(store.history.length, historyBefore + 1);
+    assert.equal(validatePhysicalProject(store.project).errors.length, 0);
+    const uno = partOf(store, 'arduino-uno'), resistor = partOf(store, 'resistor');
+    assert.ok(resistor, 'the LED gets its resistor');
+    assert.ok(['1', '2'].some(pin => connected(store, `${uno}.9`, `${resistor}.${pin}`)));
     assert.ok(events.some(event => event.type === 'tool-result' && event.status === 'done'));
 });
 
-test('one approval covers the rest of a request, a new request asks again, and clearing always asks', async () => {
-    const store = emptyStore();
-    const place = (id, componentId) => ({
-        id, type: 'function',
-        function: { name: 'place_components', arguments: JSON.stringify({ components: [{ component_id: componentId }] }) },
-    });
-    const clear = id => ({ id, type: 'function', function: { name: 'clear_circuit', arguments: '{}' } });
-    const scripts = [
-        [[place('a1', 'arduino-uno')], [place('a2', 'led')], [clear('a3')], [place('a4', 'led')]],
-        [[place('b1', 'led')], [place('b2', 'resistor')], [place('b3', 'led')]],
-    ];
-    let script = [];
-    const request = async () => {
-        const calls = script.shift();
-        return calls
-            ? { message: { role: 'assistant', content: null, tool_calls: calls } }
-            : { message: { role: 'assistant', content: 'Done.' } };
-    };
-    const approvals = [];
-    let answers = [];
-    const agent = new EleraAiAgent({
-        store,
-        settings: { provider: 'deepseek', model: 'test', apiKey: 'key', actionMode: 'ask-before-apply' },
-        request,
-        approve: async approval => { approvals.push(approval.callId); return answers.shift() ?? true; },
-    });
+test('a plan that cannot be made goes back to the model before the student is asked', async () => {
+    const { agent, store, requests, events, approvals } = scriptedAgent([
+        toolReply(['change_circuit', { ...LED_ON_9, wires: ['led1.A to uno.55'] }]),
+        toolReply(['change_circuit', LED_ON_9]),
+    ]);
+    await agent.run('Add an LED on pin 9');
 
-    script = scripts[0];
-    answers = [true, true];
-    await agent.run('Build an LED circuit');
-    // Asked for the first change and for clearing; the second and last placements ran without asking.
-    assert.deepEqual(approvals, ['a1', 'a3']);
-    assert.equal(store.project.components.length, 1);
-
-    approvals.length = 0;
-    script = scripts[1];
-    answers = [true];
-    await agent.run('Add an LED and a resistor');
-    // A new request asks again; its yes covers the rest of it.
-    assert.deepEqual(approvals, ['b1']);
-    assert.equal(store.project.components.length, 4);
+    assert.equal(requests.length, 2);
+    const answer = requests[1].messages.find(message => message.role === 'tool').content;
+    assert.match(answer, /55/);
+    assert.match(answer, /A5/, 'the error lists the pins that exist');
+    assert.equal(approvals.length, 1);
+    assert.equal(events.filter(event => event.type === 'tool-retry').length, 1);
+    assert.ok(!events.some(event => event.type === 'tool-result' && event.status === 'error'), 'the student sees no failed action');
+    assert.ok(partOf(store, 'led'));
 });
 
-test('a rejection stops the whole request, so the model cannot make the change another way', async () => {
-    const store = emptyStore();
-    const place = (id, componentId) => ({
-        id, type: 'function',
-        function: { name: 'place_components', arguments: JSON.stringify({ components: [{ component_id: componentId }] }) },
-    });
-    const clear = id => ({ id, type: 'function', function: { name: 'clear_circuit', arguments: '{}' } });
-    const remove = id => ({ id, type: 'function', function: { name: 'delete_components', arguments: JSON.stringify({ instance_ids: ['part-1'] }) } });
-    let requests = 0;
-    const scripts = [[place('a1', 'arduino-uno')], [clear('a2'), place('a3', 'led')], [remove('a4')]];
-    const request = async () => {
-        requests++;
-        const calls = scripts.shift();
-        return calls
-            ? { message: { role: 'assistant', content: null, tool_calls: calls } }
-            : { message: { role: 'assistant', content: 'Done.' } };
-    };
-    const approvals = [];
-    const answers = [true, false];
-    const events = [];
-    const agent = new EleraAiAgent({
-        store,
-        settings: { provider: 'deepseek', model: 'test', apiKey: 'key', actionMode: 'ask-before-apply' },
-        request,
-        approve: async approval => { approvals.push(approval.callId); return answers.shift(); },
-        onEvent: event => events.push(event),
-    });
-
-    const result = await agent.run('Build an LED circuit');
-    assert.equal(result.stopped, true);
-    assert.equal(result.text, REJECTED_REQUEST_TEXT);
-    assert.deepEqual(approvals, ['a1', 'a2']);
-    // The model was not asked again, so the delete in its third reply never ran.
-    assert.equal(requests, 2);
-    assert.equal(store.project.components.length, 1);
-    assert.ok(!events.some(event => event.type === 'tool-call' && event.callId === 'a3'));
-    assert.ok(events.some(event => event.type === 'assistant-text' && event.text === REJECTED_REQUEST_TEXT));
-
-    // The next request starts normally and asks again.
-    scripts.length = 0;
-    scripts.push([place('b1', 'led')]);
-    answers.push(true);
-    const next = await agent.run('Add an LED');
-    assert.equal(next.text, 'Done.');
-    assert.equal(store.project.components.length, 2);
-    assert.ok(agent.history.every(message => message.role !== 'tool'));
-});
-
-test('suggest-only mode reports mutation tools without changing the circuit', async () => {
-    const store = emptyStore();
-    let round = 0;
-    const request = async () => {
-        round++;
-        return round === 1
-            ? { message: { role: 'assistant', content: null, tool_calls: [{
-                id: 'call-place', type: 'function',
-                function: { name: 'place_components', arguments: '{"components":[{"component_id":"led"}]}' },
-            }] } }
-            : { message: { role: 'assistant', content: 'I left the circuit unchanged.' } };
-    };
-    const agent = new EleraAiAgent({
-        store,
-        settings: { provider: 'gemini', model: 'test', apiKey: 'key', actionMode: 'suggest-only' },
-        request,
-    });
-    await agent.run('Suggest an LED circuit');
+test('after three changes that cannot be made the model explains, with no tools left', async () => {
+    const bad = pin => toolReply(['change_circuit', { ...LED_ON_9, wires: [`led1.A to uno.${pin}`] }]);
+    const { agent, store, requests } = scriptedAgent([bad(55), bad(56), bad(57), textReply('The Uno has no pin 55. Try pin 9.')]);
+    const result = await agent.run('Add an LED on pin 55');
+    assert.equal(requests.length, 4);
+    assert.deepEqual(requests[3].tools, []);
+    assert.equal(result.text, 'The Uno has no pin 55. Try pin 9.');
     assert.equal(store.project.components.length, 0);
 });
 
-test('agent returns a compact cached result for an identical catalog lookup in one run', async () => {
-    const store = emptyStore();
-    const events = [];
-    let round = 0;
-    const request = async () => {
-        round++;
-        if (round <= 2) {
-            return { message: { role: 'assistant', content: null, tool_calls: [{
-                id: `catalog-${round}`, type: 'function',
-                function: {
-                    name: 'list_available_components',
-                    arguments: JSON.stringify({ queries: ['Arduino Uno', 'LED'] }),
-                },
-            }] } };
-        }
-        return { message: { role: 'assistant', content: 'I reused the component results.' } };
-    };
-    const agent = new EleraAiAgent({
-        store,
-        settings: { provider: 'gemini', model: 'test', apiKey: 'key' },
-        request,
-        onEvent: event => events.push(event),
-    });
+test('broken arguments and unknown tools are retried quietly', async () => {
+    const { agent, events, store } = scriptedAgent([
+        toolReply(['change_circuit', '{"add":[']), toolReply(['place_components', {}]), toolReply(['change_circuit', LED_ON_9]),
+    ]);
+    await agent.run('Add an LED on pin 9');
+    assert.deepEqual(events.filter(event => event.type === 'tool-retry').map(event => event.result.code), ['INVALID_TOOL_ARGUMENTS', 'UNKNOWN_TOOL']);
+    assert.ok(partOf(store, 'led'));
+});
 
-    const result = await agent.run('Find an Uno and LED');
-    const catalogResults = events.filter(event => event.type === 'tool-result'
-        && event.name === 'list_available_components');
-    assert.equal(result.text, 'I reused the component results.');
-    assert.equal(catalogResults.length, 2);
-    assert.equal(catalogResults[1].result.status, 'cached');
-    assert.match(catalogResults[1].result.message, /already resolved/);
+test('a request for a circuit and its code goes on until both are done', async () => {
+    const sketch = 'void setup() { pinMode(9, OUTPUT); }\nvoid loop() {}';
+    const { agent, store, requests } = scriptedAgent([
+        toolReply(['change_circuit', LED_ON_9]),
+        toolReply(['write_sketch', { code: sketch, summary: 'It blinks the LED.' }]),
+    ]);
+    const result = await agent.run('Add an LED on pin 9 and write code to blink it');
+    assert.equal(requests.length, 2);
+    assert.equal(store.project.properties.sketch, `${sketch}\n`);
+    assert.match(result.text, /LED on pin 9[\s\S]*It blinks the LED/);
+});
+
+test('one approval covers a request, a new request asks again, and clearing always asks', async () => {
+    const { agent, store, approvals } = scriptedAgent([
+        toolReply(['change_circuit', LED_ON_9], ['change_circuit', { wires: ['led1.A to uno.10'], reply: 'Moved.' }], ['clear_circuit', {}]),
+        toolReply(['change_circuit', LED_ON_9]),
+    ]);
+    await agent.run('Build an LED circuit, then empty it');
+    assert.deepEqual(approvals.map(approval => approval.name), ['change_circuit', 'clear_circuit']);
+    assert.equal(store.project.components.length, 0);
+
+    approvals.length = 0;
+    await agent.run('Add an LED on pin 9');
+    assert.equal(approvals.length, 1);
+});
+
+test('a rejection stops the whole request, so the model cannot make the change another way', async () => {
+    const { agent, store, requests, events, approvals } = scriptedAgent([
+        toolReply(['clear_circuit', {}], ['change_circuit', LED_ON_9]),
+    ], { approve: async ({ name }) => name !== 'clear_circuit' });
+    const result = await agent.run('Start over');
+    assert.equal(result.stopped, true);
+    assert.equal(result.text, REJECTED_REQUEST_TEXT);
+    assert.equal(requests.length, 1, 'the model is not asked again');
+    assert.equal(approvals.length, 1);
+    assert.equal(store.project.components.length, 0);
+    assert.ok(!events.some(event => event.type === 'tool-call' && event.name === 'change_circuit'));
+    assert.ok(agent.history.every(message => message.role !== 'tool'));
+});
+
+test('suggest-only mode describes the change and leaves the circuit alone', async () => {
+    const { agent, store, requests, approvals } = scriptedAgent([toolReply(['change_circuit', LED_ON_9])], { settings: { actionMode: 'suggest-only' } });
+    const result = await agent.run('Suggest an LED circuit');
+    assert.equal(store.project.components.length, 0);
+    assert.equal(approvals.length, 0);
+    assert.equal(requests.length, 1);
+    assert.match(result.text, /pin 9[\s\S]*Nothing was changed/);
+});
+
+test('the prompt carries the whole parts library, so the model never has to look a part up', () => {
+    const prompt = buildEleraSystemPrompt(emptyStore(), { apiKey: 'key' });
+    const context = buildEleraProjectContext(emptyStore(), { apiKey: 'key' });
+    for (const id of ['arduino-uno', 'led', 'servo', 'buzzer']) assert.match(prompt, new RegExp(`\\b${id}\\b`));
+    assert.ok(prompt.length < 6500, `free models allow few tokens a minute, and the prompt is ${prompt.length} characters`);
+    assert.doesNotMatch(prompt, /Current Elera project context/);
+    assert.match(context, /Current Elera project context[\s\S]*Parts: none/);
 });
 
 test('tool-round limit reserves one final provider request with tools disabled', async () => {
-    const store = emptyStore();
-    const requests = [];
-    let round = 0;
-    const request = async (_settings, options) => {
-        requests.push(options);
-        round++;
-        if (round <= 2) {
-            return { message: { role: 'assistant', content: null, tool_calls: [{
-                id: `catalog-${round}`, type: 'function',
-                function: {
-                    name: 'list_available_components',
-                    arguments: JSON.stringify({ queries: [round === 1 ? 'Arduino Uno' : 'LED'] }),
-                },
-            }] } };
-        }
-        return { message: { role: 'assistant', content: 'I found the parts, but wiring remains.' } };
-    };
-    const agent = new EleraAiAgent({
-        store,
-        settings: { provider: 'gemini', model: 'test', apiKey: 'key', maxToolRounds: 30 },
-        request,
-        maxToolRounds: 2,
-    });
-
+    const { agent, requests } = scriptedAgent([
+        toolReply(['read_sketch', {}]), toolReply(['read_sketch', { again: true }]), textReply('I read the code, but wiring remains.'),
+    ], { maxToolRounds: 2 });
     const result = await agent.run('Build a circuit');
     assert.equal(requests.length, 3);
-    assert.ok(requests[0].tools.length > 0);
     assert.ok(requests[1].tools.length > 0);
     assert.deepEqual(requests[2].tools, []);
     assert.match(requests[2].messages.at(-1).content, /limit of 2 tool rounds/);
-    assert.equal(result.text, 'I found the parts, but wiring remains.');
+    assert.equal(result.text, 'I read the code, but wiring remains.');
     assert.equal(result.toolRounds, 2);
     assert.equal(result.limitReached, true);
 });
@@ -892,7 +569,7 @@ test('agent aggregates provider usage from tool-only and final response rounds',
         return round === 1 ? {
             message: { role: 'assistant', content: null, tool_calls: [{
                 id: 'inspect-1', type: 'function',
-                function: { name: 'inspect_circuit', arguments: '{}' },
+                function: { name: 'read_sketch', arguments: '{}' },
             }] },
             usage: {
                 inputTokens: 100, cachedInputTokens: 60, cacheWriteTokens: 0,
@@ -937,8 +614,8 @@ test('a code request sends a short pin map, the sketch and only the code tools',
     const [code, circuit] = sent;
     const names = options => options.tools.map(tool => tool.function.name);
     assert.ok(names(code).includes('write_sketch'));
-    assert.ok(!names(code).includes('place_components'), 'a code request gets no circuit-building tools');
-    assert.ok(names(circuit).includes('place_components'));
+    assert.ok(!names(code).includes('change_circuit'), 'a code request gets no circuit-building tools');
+    assert.ok(names(circuit).includes('change_circuit'));
     const context = code.messages.find(message => /^Current Elera project context/.test(message.content)).content;
     assert.match(context, /uno = Arduino Uno/);
     assert.match(context, /Sketch in the Code tab now/);
@@ -962,7 +639,7 @@ test('write_sketch puts the code in the project and keeps the Undo copy out of t
     await agent.run('Write the code', { intent: 'code' });
     assert.equal(store.project.properties.sketch, 'void setup() {}\nvoid loop() {}\n');
     assert.equal(events.find(event => event.type === 'tool-result').result.ui.summary, 'Empty sketch.');
-    const toolMessage = sent[1].find(message => message.role === 'tool');
-    assert.doesNotMatch(toolMessage.content, /previousCode|"ui"/);
+    const toolMessage = sent[1]?.find(message => message.role === 'tool');
+    assert.equal(toolMessage, undefined, 'the written code closes the request without another model call');
     assert.ok(!events.some(event => event.type === 'tool-call' && event.status === 'pending'), 'no approval needed: the chat offers Undo');
 });

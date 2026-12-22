@@ -12,7 +12,7 @@ The hand-written flowcharts after the generated block were drawn for the legacy 
 
 <!-- engine-doc-sync:start -->
 > Generated from `ENGINE_CONTRACT.md` by `npm run docs:sync`. Do not edit this block.
-> Contract fingerprint: `0d442e754968`
+> Contract fingerprint: `1d26e775ac15`
 
 ## Contract-synchronized command pipeline
 
@@ -39,7 +39,7 @@ flowchart LR
 ```mermaid
 flowchart LR
     CORE["Core invariants<br/>CORE-01<br/>CORE-02<br/>CORE-03<br/>CORE-04<br/>CORE-05<br/>CORE-06<br/>CORE-07<br/>CORE-08"]
-    AW["Auto Wire<br/>AW-01<br/>AW-02<br/>AW-03<br/>AW-04<br/>AW-05<br/>AW-06<br/>AW-07<br/>AW-08<br/>AW-09<br/>AW-10<br/>AW-11<br/>AW-12<br/>AW-13"]
+    AW["Auto Wire<br/>AW-01<br/>AW-02<br/>AW-03<br/>AW-04<br/>AW-05<br/>AW-06<br/>AW-07<br/>AW-08<br/>AW-09<br/>AW-10<br/>AW-11<br/>AW-12<br/>AW-13<br/>AW-14"]
     AL["Auto Layout<br/>AL-01<br/>AL-02<br/>AL-03<br/>AL-04<br/>AL-05<br/>AL-06<br/>AL-07<br/>AL-08<br/>AL-09<br/>AL-10"]
     BB["Breadboard<br/>BB-01<br/>BB-02<br/>BB-03<br/>BB-04<br/>BB-05<br/>BB-06<br/>BB-07<br/>BB-08<br/>BB-09<br/>BB-10<br/>BB-11"]
     CAP["Capacity<br/>CAP-01<br/>CAP-02<br/>CAP-03"]
@@ -84,6 +84,7 @@ flowchart LR
 - **AW-11 — Finish what is there.** Auto Wire reads the student's own wires and parts first. A pin that already reaches a board pin, directly or through a resistor, is left alone; a joined or unused resistor of a sensible LED value is used instead of adding another; a board pin given in an earlier run is kept while it is still free; and two parts already joined are not given two board pins. Generated wires never replace or duplicate a hand-drawn connection.
 - **AW-12 — Helpers are plugged in.** A resistor Auto Wire adds for a part in a breadboard is mounted beside that part when a legal spot exists, and stays loose otherwise. Nothing that was already on the canvas moves.
 - **AW-13 — Short, clear jumpers.** Holes, rails and the leg used (either side of a pushbutton) are chosen by the jumper they give: length, bends, crossings and passing over part bodies, not straight-line distance alone.
+- **AW-14 — Requested pins.** A board pin the student or the AI assistant asked for (`requestedPins`) is reserved before any other pin is chosen and is used exactly, or the plan fails with the reason. A buzzer accepts any digital pin, because `tone()` needs no PWM.
 
 ### Auto Layout
 
@@ -159,7 +160,7 @@ flowchart LR
 | `CORE-03` | Planning is atomic and one command is one history action | `src/physical/automation.js`, `src/physical/circuit-store.js` | `test/physical-automation.test.js` |
 | `CORE-04` | Footprints use rigid 2.54 mm geometry | `src/core/component-geometry.js`, `src/core/part-registry.js` | `test/component-geometry.test.js`, `test/part-registry.test.js` |
 | `CORE-06` | Planning does not wait for DOM registration | `src/circuit-app.js`, `src/core/component-geometry.js` | `test/component-geometry.test.js` |
-| `CORE-08` | Controller pin capabilities have one component-metadata source | `src/component-library.js`, `src/core/pin-capabilities.js` | `test/ai-agent.test.js` |
+| `CORE-08` | Controller pin capabilities have one component-metadata source | `src/component-library.js`, `src/core/pin-capabilities.js` | `test/ai-circuit-change.test.js` |
 | `AW-02` | Pin roles select compatible active-MCU headers | `src/core/auto-wire-planner.js` | `test/auto-wire-planner.test.js` |
 | `AW-03` | Signals choose the nearest compatible header | `src/core/auto-wire-planner.js` | `test/auto-wire-planner.test.js` |
 | `AW-04` | Supply domains are shared | `src/core/auto-wire-planner.js` | `test/auto-wire-planner.test.js` |
@@ -170,11 +171,12 @@ flowchart LR
 | `AW-10` | Mounted nets collapse fixed groups and reserve only required jumper holes | `src/physical/breadboard-auto-wire.js`, `src/physical/automation.js` | `test/physical-core.test.js`, `test/physical-automation.test.js` |
 | `AW-11` | Auto Wire finishes a half-built circuit with the parts and wires that are there | `src/physical/existing-wiring.js`, `src/core/auto-wire-planner.js` | `test/breadboard-arrange.test.js` |
 | `AW-12` | Resistors added by Auto Wire are plugged in beside their part | `src/physical/automation.js` | `test/breadboard-arrange.test.js`, `test/physical-automation.test.js` |
+| `AW-14` | Requested board pins are kept exactly or the plan fails | `src/core/auto-wire-planner.js`, `src/physical/automation.js` | `test/ai-circuit-change.test.js` |
 | `AL-01` | Direct and breadboard scenes use separate layout branches | `src/physical/automation.js`, `src/physical/direct-layout-v2.js` | `test/physical-automation.test.js` |
 | `AL-02` | Placement follows active header affinity | `src/physical/automation.js` | `test/physical-automation.test.js` |
 | `AL-04` | Auto Layout arranges plugged-in parts into a tidy row without changing the circuit | `src/physical/breadboard-layout.js`, `src/physical/automation.js` | `test/breadboard-arrange.test.js` |
 | `AL-05` | Multiple controllers use independently laid-out non-overlapping clusters | `src/physical/automation.js` | `test/physical-automation.test.js` |
-| `AL-06` | The physical-only arrangement stage preserves semantic wires and route intent | `src/physical/automation.js`, `src/ai/tools.js` | `test/physical-automation.test.js`, `test/ai-agent.test.js` |
+| `AL-06` | The physical-only arrangement stage preserves semantic wires and route intent | `src/physical/automation.js` | `test/physical-automation.test.js` |
 | `AL-07` | Free components and breadboards remain clear of each other | `src/physical/automation.js` | `test/physical-automation.test.js`, `test/breadboard-arrange.test.js` |
 | `AL-08` | Combined Auto Layout may legally mount only its generated helper and then re-realize connectivity | `src/physical/automation.js`, `src/physical/breadboard-auto-wire.js` | `test/physical-automation.test.js` |
 | `AL-09` | Tidy hand-built circuits keep their holes, and moved hand wires stay the student's own | `src/physical/automation.js`, `src/physical/breadboard-layout.js` | `test/breadboard-arrange.test.js` |
@@ -187,14 +189,14 @@ flowchart LR
 | `BB-11` | Resistors support compact variable-span and upright physical variants | `src/core/component-geometry.js`, `src/components/circuit-canvas.js` | `test/physical-core.test.js` |
 | `CL-02` | Non-board pins escape before turning | `src/physical/routing.js` | `test/physical-automation.test.js` |
 | `CL-03` | Header wires fan into distinct lanes | `src/physical/routing.js` | `test/physical-automation.test.js` |
-| `CL-08` | Route-only operations preserve existing semantic nets | `src/ai/tools.js`, `src/physical/routing.js` | `test/ai-agent.test.js`, `test/physical-interaction.test.js` |
+| `CL-08` | Route-only operations preserve existing semantic nets | `src/physical/routing.js` | `test/physical-interaction.test.js` |
 | `CL-09` | Unrelated automatic wires route around breadboard bodies | `src/physical/routing.js` | `test/physical-core.test.js` |
 | `CL-10` | Automatic wires follow the Ortho/Free switch | `src/physical/routing.js`, `src/physical/circuit-store.js` | `test/breadboard-arrange.test.js` |
 | `VAL-01` | Validation is read-only | `src/physical/validation.js` | `test/engine-rules.test.js` |
 | `VAL-04` | Logical checks report shorts, current, voltage, coil-driver, LED polarity/current, pin capability, serial, duplicate-pin, supply and floating-pin findings on the live project | `src/physical/electrical-validation.js`, `src/physical/validation.js` | `test/physical-electrical-validation.test.js` |
 | `VAL-05` | Breadboard legality produces validation findings | `src/physical/validation.js` | `test/physical-core.test.js`, `test/physical-electrical-validation.test.js` |
 | `VAL-06` | Shared I2C buses and pull resistors are not duplicate pin use; clashing I2C addresses are | `src/physical/electrical-validation.js` | `test/physical-electrical-validation.test.js` |
-| `VAL-08` | Exact controller-pin mutations enforce metadata capabilities transactionally | `src/core/pin-capabilities.js`, `src/ai/tools.js` | `test/ai-agent.test.js` |
+| `VAL-08` | Exact controller-pin mutations enforce metadata capabilities transactionally | `src/core/pin-capabilities.js`, `src/ai/circuit-change.js` | `test/ai-circuit-change.test.js` |
 | `INT-03` | Mounted edits rebuild atomically or roll back | `src/editor/interaction-controller.js`, `src/physical/commands.js` | `test/physical-interaction.test.js` |
 <!-- engine-doc-sync:end -->
 

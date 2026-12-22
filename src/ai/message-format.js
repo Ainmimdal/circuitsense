@@ -25,13 +25,6 @@ export function splitFencedCode(text) {
     return parts.length ? parts : [{ type: 'text', text: source }];
 }
 
-/** Turns a tool id like `place_components` into a readable label, "Place components". */
-export function toolDisplayName(name) {
-    const words = String(name ?? '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!words) return 'Tool';
-    return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
 /**
  * Splits one line of Markdown text into inline parts: plain text, **bold**, *italic* and `code`.
  * @returns {Array<{type: 'text'|'bold'|'italic'|'code', text: string}>}

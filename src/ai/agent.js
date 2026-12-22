@@ -1,6 +1,7 @@
 import { MAX_AI_TOOL_ROUNDS, aiSettingsReady, normalizeAiSettings } from './config.js';
 import { requestChatCompletion } from './providers.js';
-import { circuitPinMap, currentSketch, requestIntent, validationLines } from './context.js';
+import { asksToBuild, circuitPinMap, currentSketch, requestIntent, validationLines } from './context.js';
+import { partListForPrompt } from './part-names.js';
 import { createEleraToolRegistry, toolDefinitions } from './tools.js';
 
 // Every request re-sends the conversation, so these stay small: free models allow few tokens a minute.
@@ -9,6 +10,10 @@ const MAX_HISTORY_MESSAGES = 48;
 const MAX_HISTORY_CHARS = 32000;
 const MAX_SUMMARY_CHARS = 6000;
 const RECENT_USER_TURNS = 4;
+// After this many changes that did not work, the model explains instead of trying again.
+const MAX_FAILED_CHANGES = 3;
+const CIRCUIT_REPLY_TOKENS = 1800;
+const CODE_REPLY_TOKENS = 4096;
 
 export class AiAgentError extends Error {
     constructor(message, code = 'AI_AGENT_ERROR') {
@@ -51,6 +56,16 @@ function safeToolResult(value) {
         summary: serialized.slice(0, MAX_TOOL_RESULT_CHARS),
         originalCharacters: serialized.length,
     });
+}
+
+function argumentsOf(call) {
+    try { return parseArguments(call?.function?.arguments, call?.function?.name); } catch { return {}; }
+}
+
+function suggestionText(suggestions) {
+    const lines = suggestions.flatMap(({ result }) => result.suggestion || []).map(line => `- ${line}`);
+    const reply = suggestions.map(({ args }) => args.summary).filter(Boolean).join(' ');
+    return [`Here is what I would change:`, lines.join('\n') || reply, 'Nothing was changed, because AI settings are on "Suggest only".'].filter(Boolean).join('\n\n');
 }
 
 function newSessionId() {
@@ -107,22 +122,20 @@ function projectContextLines(store, settings, intent) {
 
 export function buildEleraSystemPrompt(store, settings) {
     const normalized = normalizeAiSettings(settings);
-    const preferences = {
-        actionMode: normalized.actionMode,
-        preferArduinoUno: normalized.preferArduinoUno,
-        preferMinimalComponents: normalized.preferMinimalComponents,
-        includeCodeByDefault: normalized.includeCodeByDefault,
-    };
     return [
-        'You are Elera AI, the assistant inside the Elera Arduino editor. Students are complete beginners.',
-        'Only Elera tools may inspect or change the project. Use exact instance IDs from the project context or tools, and never claim a tool succeeded before its result says so.',
-        'Building: resolve every unknown part with one list_available_components call using its queries array (never call it once per component, never repeat a query). Choose exact controller pins (batch any doubts in one find_compatible_pins call), then build the whole circuit with ONE build_circuit call that holds every new part and every connection. Use place_components and connect_pins only to change an existing circuit piece by piece.',
-        'Connect pins, not holes: a wire to a leg on the breadboard goes into a free hole in the same row by itself, so never delete or move parts to make room for a wire.',
-        'After building: build_circuit returns the validation. With zero errors, call arrange_components once, then reply and mention any warnings. With errors, fix only those; never delete and rebuild. After piece-by-piece edits, run validate_circuit. Use auto_wire only when the user asks for automatic wiring.',
-        'Do not clear or delete work unless the user clearly asked. Elera pin data and validation are authoritative.',
-        'Code: when the user asks for code or a code change, call write_sketch with the whole sketch; it goes straight into the Code tab. Never paste a whole sketch in your reply. Take pin numbers from the connected pins in the project context.',
-        'Replies: short, friendly Markdown. Use a fenced code block only for a short snippet of a few lines.',
-        `User preferences: ${JSON.stringify(preferences)}`,
+        'You are Elera AI, the assistant inside the Elera Arduino circuit editor. The students are complete beginners.',
+        'The project context shows the circuit as it is now. Answer questions from it in a few plain sentences, without a tool.',
+        'To change the circuit, call change_circuit once, with everything the request needs. Elera finds the breadboard holes, adds the breadboard, power, ground and LED resistors by itself, arranges a new circuit and checks it. So do not add those, and do not add a part or board that is already in the circuit.',
+        'In wires, give only the pins the student chose, as "led1.A to uno.9". For the rest Elera picks free pins. If you also write code in the same request, choose every signal pin in wires, so the code matches.',
+        'Example, "add an LED on pin 9": {"add":[{"part":"led","id":"led1"}],"wires":["led1.A to uno.9"],"reply":"I added an LED on pin 9. Its long leg goes to the pin and its short leg to ground."}',
+        'Example, "move it to pin 10": {"wires":["led1.A to uno.10"],"reply":"The LED is on pin 10 now."}',
+        'If the pin the student wants is in use by another part, do not change anything: say what uses it and suggest a free pin.',
+        `Code: when the request needs code (it asks for code, or says what the parts should do, like blink${normalized.includeCodeByDefault ? ' or light up when a button is pressed' : ', and asks for code'}), call write_sketch with the whole sketch, together with change_circuit if both are needed. Never paste a whole sketch in a reply. Elera wires a button between its pin and ground, so use INPUT_PULLUP: pressed reads LOW.`,
+        'Replies: short, friendly Markdown. Do not mention tools, JSON or resistor values. Use a fenced code block only for a snippet of a few lines.',
+        ...(normalized.preferArduinoUno ? ['Use an Arduino Uno unless the student names another board.'] : []),
+        ...(normalized.preferMinimalComponents ? ['Use as few parts as possible.'] : []),
+        'Library (part id, name, pins):',
+        partListForPrompt(),
     ].join('\n');
 }
 
@@ -170,7 +183,6 @@ export class EleraAiAgent {
         this.sessionId = newSessionId();
         this.runUsage = emptyUsage();
         this.running = false;
-        this.catalogQueriesThisRun = new Set();
         this.changesApprovedThisRun = false;
     }
 
@@ -203,11 +215,12 @@ export class EleraAiAgent {
         ];
     }
 
-    async #requestModel(tools, signal, extraMessages = []) {
+    async #requestModel(tools, signal, { extraMessages = [], maxTokens = CIRCUIT_REPLY_TOKENS } = {}) {
         const response = await this.request(this.settings, {
             messages: this.#requestMessages(extraMessages),
             tools,
             signal,
+            maxTokens,
             state: this.providerState,
             sessionId: this.sessionId,
         });
@@ -285,7 +298,7 @@ export class EleraAiAgent {
         const eventBase = { callId: call.id, name, mutating: Boolean(entry?.mutating) };
         if (!entry) {
             const result = { status: 'error', code: 'UNKNOWN_TOOL', error: `Unknown Elera tool "${name}".` };
-            await this.#emit({ type: 'tool-result', ...eventBase, status: 'error', result });
+            await this.#emit({ type: 'tool-retry', ...eventBase, status: 'error', result });
             return result;
         }
 
@@ -294,40 +307,36 @@ export class EleraAiAgent {
             args = parseArguments(call.function.arguments, name);
         } catch (error) {
             const result = { status: 'error', code: error.code, error: error.message };
-            await this.#emit({ type: 'tool-result', ...eventBase, status: 'error', result });
+            await this.#emit({ type: 'tool-retry', ...eventBase, status: 'error', result });
             return result;
         }
 
-        let catalogQueryKey = '';
-        if (name === 'list_available_components') {
-            const requested = Array.isArray(args.queries) ? args.queries : [args.query ?? ''];
-            catalogQueryKey = JSON.stringify([...new Set(requested
-                .map(query => String(query).trim().toLowerCase()))].sort());
-            if (this.catalogQueriesThisRun.has(catalogQueryKey)) {
-                const result = {
-                    status: 'cached',
-                    message: 'These catalog queries were already resolved in this request. Reuse the earlier tool result.',
-                    queries: JSON.parse(catalogQueryKey),
-                };
-                await this.#emit({ type: 'tool-call', ...eventBase, args, status: 'running' });
-                await this.#emit({ type: 'tool-result', ...eventBase, args, status: 'done', result });
-                return result;
-            }
-        }
-
-        const needsApproval = this.#shouldRequestApproval(entry);
-        await this.#emit({ type: 'tool-call', ...eventBase, args, status: needsApproval ? 'pending' : 'running' });
         if (signal?.aborted) throw new DOMException('The request was cancelled.', 'AbortError');
+        // Work the change out before asking, so a student only ever sees a change that can be made.
+        let prepared = null;
+        try {
+            prepared = entry.prepare ? await entry.prepare(args) : null;
+        } catch (error) {
+            const result = { status: 'error', code: error?.code || 'TOOL_EXECUTION_ERROR', error: error?.message || String(error) };
+            await this.#emit({ type: 'tool-retry', ...eventBase, args, status: 'error', result });
+            return result;
+        }
+        const preview = prepared?.preview || null;
 
         if (entry.mutating && this.settings.actionMode === 'suggest-only') {
-            const result = { status: 'not-executed', code: 'SUGGEST_ONLY', message: 'The user selected suggest-only mode.' };
+            const result = { status: 'not-executed', code: 'SUGGEST_ONLY', message: 'The student only wants suggestions, so nothing was changed.', suggestion: preview };
+            await this.#emit({ type: 'tool-call', ...eventBase, args, preview, status: 'running' });
             await this.#emit({ type: 'tool-result', ...eventBase, args, status: 'skipped', result });
             return result;
         }
 
+        // Already as asked: there is nothing to approve or to show.
+        if (prepared?.changed === false) return entry.execute(args, { signal, prepared });
+        const needsApproval = this.#shouldRequestApproval(entry);
+        await this.#emit({ type: 'tool-call', ...eventBase, args, preview, status: needsApproval ? 'pending' : 'running' });
         if (needsApproval) {
             const approved = typeof this.approve === 'function' && await this.approve({
-                callId: call.id, name, args, description: entry.description, alwaysConfirm: entry.alwaysConfirm,
+                callId: call.id, name, args, preview, description: entry.description, alwaysConfirm: entry.alwaysConfirm,
             });
             if (!approved) {
                 const result = { status: 'not-executed', code: 'USER_REJECTED', message: 'The user rejected this circuit change.' };
@@ -335,12 +344,11 @@ export class EleraAiAgent {
                 return result;
             }
             this.changesApprovedThisRun = true;
-            await this.#emit({ type: 'tool-call', ...eventBase, args, status: 'running' });
+            await this.#emit({ type: 'tool-call', ...eventBase, args, preview, status: 'running' });
         }
 
         try {
-            const result = await entry.execute(args, { signal });
-            if (catalogQueryKey) this.catalogQueriesThisRun.add(catalogQueryKey);
+            const result = await entry.execute(args, { signal, prepared });
             await this.#emit({ type: 'tool-result', ...eventBase, args, status: result?.status === 'failure' ? 'error' : 'done', result });
             return result;
         } catch (error) {
@@ -350,13 +358,35 @@ export class EleraAiAgent {
         }
     }
 
+    /**
+     * The closing reply when this round finished the request, else ''. Elera knows what it did, so
+     * asking the model to say so again would only make the student wait.
+     */
+    #closingReply(done, prompt, intent) {
+        const worked = done.filter(({ entry, result }) => entry?.finish && ['success', 'nothing-to-undo'].includes(result?.status));
+        for (const { entry, args, result } of worked) this.finished.set(entry.name, entry.finish(result, args));
+        if (!worked.length || worked.length < done.length) return '';
+        // "Add an LED and write code to blink it" needs both halves.
+        const circuit = this.finished.has('change_circuit'), code = this.finished.has('write_sketch');
+        if (intent === 'both' && ((circuit && !code) || (code && !circuit && asksToBuild(prompt)))) return '';
+        return [...this.finished.values()].filter(Boolean).join('\n\n');
+    }
+
+    async #close(text, details) {
+        this.history.push({ role: 'assistant', content: text });
+        // The provider never hears the tool result, so its own copy of the chat cannot be continued.
+        this.providerState = null;
+        await this.#emit({ type: 'assistant-text', text, usage: null });
+        this.#settleHistory();
+        return { text, usage: this.runUsage, ...details };
+    }
+
     async run(prompt, { signal, intent: requestedIntent } = {}) {
         const userText = String(prompt || '').trim();
         if (!userText) throw new AiAgentError('Enter a circuit request first.', 'EMPTY_PROMPT');
         if (this.running) throw new AiAgentError('Elera AI is already working.', 'AGENT_BUSY');
         if (!aiSettingsReady(this.settings)) throw new AiAgentError('Add an API key in AI settings first.', 'MISSING_API_KEY');
         this.running = true;
-        this.catalogQueriesThisRun = new Set();
         this.changesApprovedThisRun = false;
         this.runUsage = emptyUsage();
         this.#compactHistory();
@@ -370,23 +400,28 @@ export class EleraAiAgent {
             eleraContext: true,
         });
         this.history.push({ role: 'user', content: userText });
+        this.finished = new Map();
+        const maxTokens = intent === 'circuit' ? CIRCUIT_REPLY_TOKENS : CODE_REPLY_TOKENS;
         let repeatedSignature = '';
         let repeatedCount = 0;
+        let failedChanges = 0;
 
         try {
             const maxToolRounds = this.maxToolRounds ?? this.settings.maxToolRounds;
             let requestRounds = 0;
+            let limitNote = `The configured limit of ${maxToolRounds} tool rounds has been reached. Do not request or claim any more tool actions. Briefly summarize what succeeded, what remains, and any known validation issues.`;
             for (let toolRound = 0; toolRound < maxToolRounds; toolRound++) {
                 if (signal?.aborted) throw new DOMException('The request was cancelled.', 'AbortError');
                 await this.#emit({ type: 'thinking', round: requestRounds });
-                const response = await this.#requestModel(toolDefinitions(this.registry, intent), signal);
+                const response = await this.#requestModel(toolDefinitions(this.registry, intent), signal, { maxTokens });
                 requestRounds++;
                 const assistant = response.message;
                 this.history.push(assistant);
                 const content = textContent(assistant.content).trim();
-                if (content) await this.#emit({ type: 'assistant-text', text: content, usage: response.usage || null });
-
                 const calls = Array.isArray(assistant.tool_calls) ? assistant.tool_calls : [];
+                // Text next to a tool call ("I will add an LED") is said again by the closing reply.
+                if (content && !calls.length) await this.#emit({ type: 'assistant-text', text: content, usage: response.usage || null });
+
                 if (!calls.length) {
                     this.#settleHistory();
                     return { text: content, usage: this.runUsage, rounds: requestRounds, toolRounds: toolRound };
@@ -398,12 +433,15 @@ export class EleraAiAgent {
                 if (repeatedCount >= 2) throw new AiAgentError('The model repeated the same tool calls without making progress.', 'REPEATED_TOOL_CALLS');
 
                 let rejected = false;
+                const done = [];
                 for (const call of calls) {
                     // A Reject ends the request: the remaining calls are answered without running.
                     const result = rejected
                         ? { status: 'not-executed', code: 'REQUEST_STOPPED', message: 'The user rejected an earlier change, so this request was stopped.' }
                         : await this.#executeTool(call, signal);
                     if (result?.code === 'USER_REJECTED') rejected = true;
+                    if (result?.status === 'error') failedChanges++;
+                    done.push({ entry: this.registry.get(call.function?.name), args: argumentsOf(call), result });
                     this.history.push({
                         role: 'tool',
                         tool_call_id: call.id,
@@ -411,22 +449,22 @@ export class EleraAiAgent {
                         content: safeToolResult(result),
                     });
                 }
-                if (rejected) {
-                    // Ask the model nothing more, so it cannot make the rejected change another way.
-                    const stoppedText = REJECTED_REQUEST_TEXT;
-                    this.history.push({ role: 'assistant', content: stoppedText });
-                    await this.#emit({ type: 'assistant-text', text: stoppedText, usage: null });
-                    this.#settleHistory();
-                    return { text: stoppedText, usage: this.runUsage, rounds: requestRounds, toolRounds: toolRound + 1, stopped: true };
+                const progress = { rounds: requestRounds, toolRounds: toolRound + 1 };
+                // Ask the model nothing more, so it cannot make the rejected change another way.
+                if (rejected) return await this.#close(REJECTED_REQUEST_TEXT, { ...progress, stopped: true });
+                const suggestions = done.filter(({ result }) => result?.code === 'SUGGEST_ONLY');
+                if (suggestions.length) return await this.#close(suggestionText(suggestions), progress);
+                const closing = this.#closingReply(done, userText, intent);
+                if (closing) return await this.#close(closing, progress);
+                if (failedChanges >= MAX_FAILED_CHANGES) {
+                    limitNote = 'Your changes did not work, so stop trying. Do not call a tool. Tell the student in one or two plain sentences what is not possible and what they could ask for instead.';
+                    break;
                 }
             }
 
             if (signal?.aborted) throw new DOMException('The request was cancelled.', 'AbortError');
             await this.#emit({ type: 'thinking', round: requestRounds, finalizing: true });
-            const finalResponse = await this.#requestModel([], signal, [{
-                role: 'user',
-                content: `The configured limit of ${maxToolRounds} tool rounds has been reached. Do not request or claim any more tool actions. Briefly summarize what succeeded, what remains, and any known validation issues.`,
-            }]);
+            const finalResponse = await this.#requestModel([], signal, { extraMessages: [{ role: 'user', content: limitNote }] });
             requestRounds++;
             const finalAssistant = finalResponse.message;
             this.history.push(finalAssistant);
