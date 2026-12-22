@@ -12,7 +12,7 @@ The hand-written flowcharts after the generated block were drawn for the legacy 
 
 <!-- engine-doc-sync:start -->
 > Generated from `ENGINE_CONTRACT.md` by `npm run docs:sync`. Do not edit this block.
-> Contract fingerprint: `1d26e775ac15`
+> Contract fingerprint: `6bd1da439a5a`
 
 ## Contract-synchronized command pipeline
 
@@ -39,7 +39,7 @@ flowchart LR
 ```mermaid
 flowchart LR
     CORE["Core invariants<br/>CORE-01<br/>CORE-02<br/>CORE-03<br/>CORE-04<br/>CORE-05<br/>CORE-06<br/>CORE-07<br/>CORE-08"]
-    AW["Auto Wire<br/>AW-01<br/>AW-02<br/>AW-03<br/>AW-04<br/>AW-05<br/>AW-06<br/>AW-07<br/>AW-08<br/>AW-09<br/>AW-10<br/>AW-11<br/>AW-12<br/>AW-13<br/>AW-14"]
+    AW["Auto Wire<br/>AW-01<br/>AW-02<br/>AW-03<br/>AW-04<br/>AW-05<br/>AW-06<br/>AW-07<br/>AW-08<br/>AW-09<br/>AW-10<br/>AW-11<br/>AW-12<br/>AW-13<br/>AW-14<br/>AW-15"]
     AL["Auto Layout<br/>AL-01<br/>AL-02<br/>AL-03<br/>AL-04<br/>AL-05<br/>AL-06<br/>AL-07<br/>AL-08<br/>AL-09<br/>AL-10"]
     BB["Breadboard<br/>BB-01<br/>BB-02<br/>BB-03<br/>BB-04<br/>BB-05<br/>BB-06<br/>BB-07<br/>BB-08<br/>BB-09<br/>BB-10<br/>BB-11"]
     CAP["Capacity<br/>CAP-01<br/>CAP-02<br/>CAP-03"]
@@ -84,7 +84,8 @@ flowchart LR
 - **AW-11 — Finish what is there.** Auto Wire reads the student's own wires and parts first. A pin that already reaches a board pin, directly or through a resistor, is left alone; a joined or unused resistor of a sensible LED value is used instead of adding another; a board pin given in an earlier run is kept while it is still free; and two parts already joined are not given two board pins. Generated wires never replace or duplicate a hand-drawn connection.
 - **AW-12 — Helpers are plugged in.** A resistor Auto Wire adds for a part in a breadboard is mounted beside that part when a legal spot exists, and stays loose otherwise. Nothing that was already on the canvas moves.
 - **AW-13 — Short, clear jumpers.** Holes, rails and the leg used (either side of a pushbutton) are chosen by the jumper they give: length, bends, crossings and passing over part bodies, not straight-line distance alone.
-- **AW-14 — Requested pins.** A board pin the student or the AI assistant asked for (`requestedPins`) is reserved before any other pin is chosen and is used exactly, or the plan fails with the reason. A buzzer accepts any digital pin, because `tone()` needs no PWM.
+- **AW-14 — Requested pins.** A board pin the student or the AI assistant asked for (`requestedPins`) is reserved before any other pin is chosen and is used exactly, or the plan fails with the reason. A buzzer accepts any digital pin, because `tone()` needs no PWM. A pin with the `gpio` capability (A0 to A5 on an Uno) carries a digital signal only when it was asked for or already used; it is never picked for one. Two parts may trade their pins in one request.
+- **AW-15 — Circuits in line stay as built.** A switch the student put between power (or a board pin) and another part is not grounded, and a part fed by a switch, a transistor or a sensor does not get a second board pin.
 
 ### Auto Layout
 
@@ -137,7 +138,7 @@ flowchart LR
 - **VAL-01 — Read-only layers.** Logical checks read source logical wires. Physical checks read contacts, placements and renderable physical conductors. Validation never substitutes one layer for the other or mutates either.
 - **VAL-02 — Structured result.** Return `{ errors, warnings, info, all }`. Each finding has a stable `id`, `severity`, actionable `message` and optional `instanceId`, `pinName` and `relatedIds`.
 - **VAL-03 — Severity.** Error means electrically unsafe or impossible; warning means likely incorrect or risky; info means optional guidance. Layout aesthetics alone are not electrical errors.
-- **VAL-04 — Logical checks.** Detect no board, missing LED resistor, current overload/high current, illegal duplicate signal-pin use, serial-pin conflicts, missing VCC/GND, wrong I2C pins, unconnected components and floating required pins. Also detect controller I/O pins shorted to a supply or to each other, switch contacts that bridge power and ground, reversed LEDs, LED current outside safe limits for the series resistor, a part's own terminals sharing a net, 5 V parts on a 3.3 V supply or driving 3.3 V inputs, and coils (relays, stepper motors) driven straight from a pin. Electrical limits come from metadata (`supplyVoltage`, `i2cAddress`, `switchContacts`, `needsDriver` on the part; capabilities, constraints and current limits in the board pin table), never from hard-coded part IDs.
+- **VAL-04 — Logical checks.** Detect no board, missing LED resistor, current overload/high current, illegal duplicate signal-pin use, serial-pin conflicts, missing VCC/GND, wrong I2C pins, unconnected components and floating required pins. Also detect controller I/O pins shorted to a supply or to each other, switch contacts that bridge power and ground, reversed LEDs, LED current outside safe limits for the series resistor, a part's own terminals sharing a net, 5 V parts on a 3.3 V supply or driving 3.3 V inputs, coils and motors (relays, stepper and DC motors) driven straight from a pin, display segments without a resistor, and a non-I2C part on a pin that carries I2C. Electrical limits come from metadata (`supplyVoltage`, `i2cAddress`, `switchContacts`, `needsDriver` on the part; capabilities, constraints and current limits in the board pin table), never from hard-coded part IDs.
 - **VAL-05 — Breadboard checks.** Detect missing/useful board guidance, insufficient capacity, unknown holes, occupied holes, placement overlap, incompatible or illegal footprints, disconnected mounted contacts and power-to-ground shorts.
 - **VAL-06 — Bus awareness.** Shared protocols and supply domains may legally have multiple endpoints. Duplicate-pin validation distinguishes a bus from accidentally assigning unrelated point-to-point signals to one Arduino pin. Devices on one I2C bus must have distinct addresses.
 - **VAL-07 — Postcondition gate.** A newly planned physical result cannot be committed with a new error-level short, overlap, illegal footprint, invalid hole or disconnected required endpoint.
@@ -172,6 +173,7 @@ flowchart LR
 | `AW-11` | Auto Wire finishes a half-built circuit with the parts and wires that are there | `src/physical/existing-wiring.js`, `src/core/auto-wire-planner.js` | `test/breadboard-arrange.test.js` |
 | `AW-12` | Resistors added by Auto Wire are plugged in beside their part | `src/physical/automation.js` | `test/breadboard-arrange.test.js`, `test/physical-automation.test.js` |
 | `AW-14` | Requested board pins are kept exactly or the plan fails | `src/core/auto-wire-planner.js`, `src/physical/automation.js` | `test/ai-circuit-change.test.js` |
+| `AW-15` | A switch, transistor or sensor in line with a part is left as built | `src/physical/existing-wiring.js`, `src/ai/circuit-change.js` | `test/ai-circuit-change.test.js` |
 | `AL-01` | Direct and breadboard scenes use separate layout branches | `src/physical/automation.js`, `src/physical/direct-layout-v2.js` | `test/physical-automation.test.js` |
 | `AL-02` | Placement follows active header affinity | `src/physical/automation.js` | `test/physical-automation.test.js` |
 | `AL-04` | Auto Layout arranges plugged-in parts into a tidy row without changing the circuit | `src/physical/breadboard-layout.js`, `src/physical/automation.js` | `test/breadboard-arrange.test.js` |

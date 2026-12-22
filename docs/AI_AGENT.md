@@ -61,7 +61,9 @@ Provider usage objects are normalized into input, cached input, cache-write, out
 
 - `src/ai/part-names.js` reads names the way a beginner or a small model writes them (`D9`, `pin 9`, `GND`, `anode`, `button`) and matches them to the real part and pin ids.
 - `planWiredProject` in `src/physical/automation.js`, the planner behind Auto Wire and Auto Layout, wires the parts. The pins the student chose go in as `requestedPins` and are kept; every other pin is picked for them.
-- An LED's resistor and a missing Arduino are added. A new circuit is arranged; one that already has parts keeps them where they are unless `tidy` is set.
+- A part used in another circuit than Auto Wire's own is wired exactly as asked: a button in line with an LED on 5V, or an LED switched by a transistor. Elera only adds the resistor and a missing ground.
+- Parts may trade pins in one request: a pin counts as free when the part on it is moving away.
+- An LED's resistor (also one per segment of a 7-segment display or bar graph) and a missing Arduino are added. A new circuit is arranged; one that already has parts keeps them where they are unless `tidy` is set.
 - A change that would bring a new validation error is refused. Warnings are allowed and told to the student.
 
 Controller pin capabilities come from the same `autoWirePins` inventory used by the component library, Auto Wire, physical footprints and connection validation. There is no AI-only pin database.

@@ -3,8 +3,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { planCircuitChange } from '../src/ai/circuit-change.js';
+import { boardPinOf, planCircuitChange } from '../src/ai/circuit-change.js';
 import { findBoardPin, findPartId, findPartPin, pinNamesOf } from '../src/ai/part-names.js';
+import { autoWirePhysicalStore } from '../src/physical/automation.js';
 import { PhysicalCircuitStore } from '../src/physical/circuit-store.js';
 import { ConnectivityResolver } from '../src/physical/connectivity.js';
 import { validatePhysicalProject } from '../src/physical/validation.js';
@@ -92,4 +93,110 @@ test('remove takes the part and its resistor wires away, and asking for what is 
     apply({ remove: ['led1'] });
     assert.equal(part(store, 'led'), undefined);
     assert.deepEqual(errorsOf(store), []);
+});
+
+const joined = (store, a, b) => {
+    const [from, to] = [a, b].map(([componentId, pinId]) => ({ type: 'component-pin', componentId, pinId }));
+    return new ConnectivityResolver(store.project).areConnected(from, to);
+};
+const partsOnIoPins = store => Array.from({ length: 14 }, (_, pin) => onBoardPin(store, String(pin))).flat();
+
+test('two parts swap pins in one request, also when the student drew the wires', () => {
+    for (const byHand of [false, true]) {
+        const { store, apply } = workspace(LED_9, { add: [{ part: 'led', id: 'led2' }], wires: ['led2.A to uno.10'] });
+        if (byHand) store.transaction('test', project => {
+            for (const wire of project.wires) wire.properties = {};
+            for (const component of project.components) delete component.properties.provenance;
+            project.properties.netlistIntent = [];
+        });
+        apply({ wires: ['led1.A to uno.10', 'led2.A to uno.9'] });
+        const pinOf = id => ['9', '10'].filter(pin => boardPinOf(store.project, store.project.components.find(item => item.id === id), 'A')?.pinId === pin);
+        assert.deepEqual([pinOf('led1'), pinOf('led2')], [['10'], ['9']], byHand ? 'drawn by hand' : 'wired by Elera');
+        assert.deepEqual(errorsOf(store), []);
+    }
+    // A part that is not moving still keeps its pin.
+    const { plan } = workspace(LED_9, { add: [{ part: 'led', id: 'led2' }], wires: ['led2.A to uno.10'] });
+    assert.throws(() => plan({ wires: ['led1.A to uno.10'] }), /already used by led2/);
+});
+
+test('an LED works on an analog pin when asked, and stays there when Auto Wire runs again', () => {
+    const { store, plan } = workspace({ add: [{ part: 'led', id: 'led1' }], wires: ['led1.A to uno.A0'] });
+    assert.deepEqual(onBoardPin(store, 'A0'), ['resistor']);
+    autoWirePhysicalStore(store);
+    assert.deepEqual(onBoardPin(store, 'A0'), ['resistor']);
+    assert.deepEqual(errorsOf(store), []);
+    assert.throws(() => plan({ add: [{ part: 'servo', id: 's1' }], wires: ['s1.PWM to uno.A1'] }), /PWM/);
+});
+
+test('an LED on an I2C pin and an I2C display cannot share it', () => {
+    const { plan } = workspace({ add: [{ part: 'led', id: 'led1' }], wires: ['led1.A to uno.A4'] });
+    assert.throws(() => plan({ add: ['lcd1602'] }), /A4 carries the I2C signal/);
+});
+
+test('a button in line with an LED is wired as asked, with a resistor and no board pin', () => {
+    const wirings = [
+        ['uno.5V to b.1.l', 'b.2.l to a.A', 'a.C to uno.GND'],
+        ['uno.5V to b.1.l', 'b.2.l to a.A'],
+        ['5V to b', 'b to a'],
+    ];
+    for (const wires of wirings) {
+        const { store } = workspace({ add: [{ part: 'led', id: 'a' }, { part: 'pushbutton', id: 'b' }], wires });
+        const check = when => {
+            const name = `${wires.join(', ')} ${when}`;
+            const resistor = part(store, 'resistor');
+            assert.equal(store.project.components.filter(item => item.definitionId === 'resistor').length, 1, name);
+            assert.deepEqual(partsOnIoPins(store), [], name);
+            assert.ok(joined(store, ['b', '1.l'], [part(store, 'arduino-uno').id, '5V']), name);
+            assert.ok(['1', '2'].some(pin => joined(store, ['b', '2.l'], [resistor.id, pin])), name);
+            assert.ok(['1', '2'].some(pin => joined(store, ['a', 'A'], [resistor.id, pin])), name);
+            assert.ok(boardPinOf(store.project, part(store, 'led'), 'C').pinId.startsWith('GND'), name);
+            assert.deepEqual(validatePhysicalProject(store.project).all.filter(item => item.severity !== 'info'), [], name);
+        };
+        check('after the change');
+        // Auto Wire used to ground the button here, which shorts 5V when it is pressed.
+        autoWirePhysicalStore(store);
+        check('after Auto Wire');
+    }
+});
+
+test('a button put in line with an LED that is already wired takes it off its pin', () => {
+    const { store, apply } = workspace(LED_9, { add: [{ part: 'pushbutton', id: 'b' }], wires: ['b to uno.2'] });
+    apply({ wires: ['5V to b.1.l', 'b.2.l to led1.A'] });
+    assert.deepEqual(partsOnIoPins(store), []);
+    assert.equal(store.project.components.filter(item => item.definitionId === 'resistor').length, 1);
+    assert.deepEqual(errorsOf(store), []);
+    apply({ remove: ['led1'] });
+    assert.equal(part(store, 'resistor'), undefined, 'the resistor goes with the LED it was added for');
+});
+
+test('an LED switched by a transistor keeps its ground through the transistor', () => {
+    const { store } = workspace({
+        add: [{ part: 'led', id: 'a' }, { part: 'transistor-npn', id: 'q' }, { part: 'resistor', id: 'r', value: '1k' }],
+        wires: ['uno.9 to r.1', 'r.2 to q.B', 'q.E to uno.GND', 'a.C to q.C', 'a.A to uno.5V'],
+    });
+    autoWirePhysicalStore(store);
+    assert.equal(boardPinOf(store.project, part(store, 'led'), 'C'), null);
+    assert.deepEqual(validatePhysicalProject(store.project).all.filter(item => item.severity !== 'info'), []);
+});
+
+test('a motor straight on a pin is refused with what to use instead', () => {
+    const { plan } = workspace({ add: ['arduino-uno'] });
+    assert.throws(() => plan({ add: [{ part: 'dc-motor', id: 'm' }], wires: ['m.+ to uno.9', 'm.- to uno.GND'] }), /transistor/);
+});
+
+test('every segment of a display gets its resistor, and a parts-only keypad is reported as not wired', () => {
+    const { store, plan } = workspace({
+        add: [{ part: 'seven-segment', id: 's' }], wires: ['s.A to uno.2', 's.B to uno.3', 's.C to uno.4', 's.COM.2 to uno.GND'],
+    });
+    assert.equal(store.project.components.filter(item => item.definitionId === 'resistor').length, 3);
+    assert.deepEqual(['2', '3', '4'].map(pin => onBoardPin(store, pin)), [['resistor'], ['resistor'], ['resistor']]);
+    assert.match(plan({ add: ['membrane-keypad'] }).notes.join(' '), /Not wired yet: Membrane Keypad/);
+});
+
+test('the preview names the board when a part or a wire goes to another one', () => {
+    const { plan } = workspace(LED_9);
+    assert.ok(plan({ remove: ['uno'], add: [{ part: 'arduino-nano', id: 'nano' }], wires: ['led1.A to nano.9'] }).lines
+        .includes('Move LED long leg (+) to pin 9 on the Arduino Nano'));
+    assert.ok(plan({ add: [{ part: 'arduino-uno', id: 'uno2' }], wires: ['uno.10 to uno2.11'] }).lines
+        .includes('Connect Arduino Uno (uno) 10 to Arduino Uno (uno2) 11'));
 });

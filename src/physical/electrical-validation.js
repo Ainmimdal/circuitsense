@@ -17,7 +17,7 @@ import { getComponentDef, PIN } from '../component-library.js';
 import {
     pinCompatibility, PIN_CAPABILITY, requiredControllerCapabilities, supplyPinVoltage,
 } from '../core/pin-capabilities.js';
-import { canonicalLedColor, LED_COLOR_PROFILES } from '../core/led-resistor.js';
+import { bareLeds, canonicalLedColor, LED_COLOR_PROFILES } from '../core/led-resistor.js';
 import { componentPinRef, connectionRefKey } from './model.js';
 import { getFootprintDefinition } from './footprints.js';
 
@@ -41,6 +41,8 @@ const DRIVER_MESSAGES = Object.freeze({
         `${part} coil ${pin} is wired straight to ${board} pin ${boardPin}. A pin cannot power a relay coil, and the coil's voltage spike can damage the board. Drive it through a transistor with a flyback diode, or use a relay module.`,
     stepper: (part, pin, board, boardPin) =>
         `${part} coil ${pin} is wired straight to ${board} pin ${boardPin}. Pins cannot drive motor coils; connect the motor through a stepper driver such as a ULN2003 or A4988.`,
+    motor: (part, pin, board, boardPin) =>
+        `${part} ${pin} is wired straight to ${board} pin ${boardPin}. A motor needs more current than a pin can give, which can damage the board. Switch it with a transistor (pin to a 1 kΩ resistor to B, motor to C, E to GND) and put a diode across the motor.`,
 });
 
 const CONSTRAINT_MESSAGES = Object.freeze({
@@ -305,9 +307,19 @@ function ruleDuplicateSignalPin(project, index, results) {
             if (BUS_ROLES.has(role) || SUPPLY_ROLES.has(role)) continue;
             devices.set(member.component.id, member.component);
         }
-        if (devices.size < 2) continue;
         const pin = controllerPins[0];
         const board = pin.definition.name || pin.component.definitionId;
+        // An I2C line is shared by I2C devices only: an LED on it, even behind its resistor, disturbs them.
+        const busDevice = members.find(member => BUS_ROLES.has(electricalRole(member.definition, member.pinId)));
+        const intruder = busDevice && ([...devices.values()][0] || throughResistors(index, pin.component, pin.pinId).reached
+            .find(member => member.definition.needsResistor && !SUPPLY_ROLES.has(electricalRole(member.definition, member.pinId)))?.component);
+        if (intruder) {
+            results.push(issue(`i2c-pin-shared:${pin.component.id}:${pin.pinId}`, SEV.ERROR,
+                `${board} pin ${pin.pinId} carries the I2C signal of ${displayName(busDevice.component)}, so ${displayName(intruder)} cannot use it too. Move ${displayName(intruder)} to another pin.`,
+                pin.component.id, 'shuffle', { pinName: pin.pinId, relatedIds: [busDevice.component.id, intruder.id] }));
+            continue;
+        }
+        if (devices.size < 2) continue;
         results.push(issue(`duplicate-pin:${pin.component.id}:${pin.pinId}`, SEV.ERROR,
             `${board} pin ${pin.pinId} is connected to ${[...devices.values()].map(displayName).join(', ')}. Each I/O pin should carry one signal.`,
             pin.component.id, 'shuffle', { pinName: pin.pinId, relatedIds: [...devices.keys()] }));
@@ -363,13 +375,18 @@ function ruleSupplyPins(project, index, results) {
                 results.push(issue(`reversed-supply:${component.id}:${pinId}`, SEV.ERROR,
                     `${displayName(component)} pin ${pinId} should go to ${label}, but it is connected to ${wrong.definition.name} ${wrong.pinId}.`,
                     component.id, 'fire', { pinName: pinId, relatedIds: [wrong.component.id] }));
-            } else if (!right && !others.some(member => isPassive(member.definition))) {
+            } else if (!right && !others.some(member => leadsOn(member.definition))) {
                 results.push(issue(`no-supply:${component.id}:${pinId}`, SEV.WARNING,
                     `${displayName(component)} pin ${pinId} is wired, but its net never reaches a controller ${wantPower ? 'power' : 'ground'} pin.`,
                     component.id, 'plug', { pinName: pinId }));
             }
         }
     }
+}
+
+/** Current can go on through this part, so a supply may still be reached behind it: a resistor, a switch, a transistor. */
+function leadsOn(definition) {
+    return isPassive(definition) || Boolean(definition.switchContacts) || definition.category === 'passive';
 }
 
 function isWired(component, index) {
@@ -429,6 +446,20 @@ function ruleLedResistor(project, index, results) {
         results.push(issue(`led-no-resistor:${component.id}`, SEV.WARNING,
             `${displayName(component)} is wired without a current-limiting resistor, which can burn it out. Add a resistor (about 220 Ω) in series.`,
             component.id, 'fire', { pinName: unprotected[0] }));
+    }
+}
+
+/** VAL-04 the same for displays made of bare LEDs (7-segment, bar graph): one warning per display. */
+function ruleDisplayResistors(project, index, results) {
+    for (const component of project.components || []) {
+        const isWired = pinId => otherComponents(index.pinsWith(component, pinId), component.id).length > 0;
+        const isProtected = pinId => hasSeriesResistor(index.pinsWith(component, pinId), component.id);
+        const bare = bareLeds(getComponentDef(component.definitionId)).filter(({ pinId, returnPins }) =>
+            isWired(pinId) && returnPins.some(isWired) && ![pinId, ...returnPins].some(isProtected));
+        if (!bare.length) continue;
+        results.push(issue(`display-no-resistor:${component.id}`, SEV.WARNING,
+            `${displayName(component)} has ${bare.length === 1 ? 'a segment' : `${bare.length} segments`} wired without a resistor, which can burn ${bare.length === 1 ? 'it' : 'them'} out. Put a resistor (about 330 Ω) in front of each one.`,
+            component.id, 'fire', { pinName: bare[0].pinId }));
     }
 }
 
@@ -592,8 +623,11 @@ function ruleShortedPartPins(project, index, connectivity, results) {
 }
 
 function firstShortedPair(component, pins, groups, definition, connectivity) {
+    // The LEDs in a bar graph may share a ground; only the two ends of one LED must stay apart.
+    const leds = bareLeds(definition);
     for (let i = 0; i < pins.length; i++) for (let j = i + 1; j < pins.length; j++) {
         const [a, b] = [pins[i], pins[j]];
+        if (leds.length && !leds.some(led => [[a, b], [b, a]].some(([from, to]) => led.pinId === from && led.returnPins.includes(to)))) continue;
         if (groups.some(group => group.has(a) && group.has(b))) continue;
         // Repeated supply pins (GND.1/GND.2) are meant to share a net.
         const roleA = electricalRole(definition, a);
@@ -687,6 +721,7 @@ export function validateElectrical(project, connectivity) {
     ruleDuplicateSignalPin(project, index, results);
     ruleSupplyPins(project, index, results);
     ruleLedResistor(project, index, results);
+    ruleDisplayResistors(project, index, results);
     ruleLedPolarity(project, index, results);
     ruleLedCurrent(project, index, results);
     ruleI2cAddressConflicts(project, index, results);

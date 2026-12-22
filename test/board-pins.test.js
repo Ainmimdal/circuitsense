@@ -10,6 +10,7 @@ import {
     derivePinExitOverride,
     validateBoardPinTable,
 } from '../src/core/board-pins.js';
+import { controllerPinMetadata } from '../src/core/pin-capabilities.js';
 import { componentLibrary, getComponentDef } from '../src/component-library.js';
 
 const boardsDir = resolve(dirname(fileURLToPath(import.meta.url)), '../src/boards');
@@ -97,4 +98,12 @@ test('validateBoardPinTable reports authoring mistakes', () => {
         assert.ok(errors.some(error => pattern.test(error)), `expected ${pattern} in ${JSON.stringify(errors)}`);
     }
     assert.throws(() => deriveAutoWirePins(validTable({ format: 'other' })), /Invalid board pin table/);
+});
+
+test('analog pins also work as digital pins where the chip allows it, and Auto Wire does not pick them for that', () => {
+    const canDrive = (board, pinId) => controllerPinMetadata(board).find(pin => pin.pinId === pinId).capabilities.includes('DIGITAL_OUTPUT');
+    assert.ok(['arduino-uno', 'arduino-nano', 'arduino-mega', 'nano-rp2040-connect'].every(board => canDrive(board, 'A0')));
+    // A6 and A7 can only be read on a Nano, and are digital pins like the others on a Mega.
+    assert.deepEqual(['arduino-nano', 'nano-rp2040-connect', 'arduino-mega'].map(board => canDrive(board, 'A7')), [false, false, true]);
+    assert.ok(!deriveAutoWirePins(BOARD_PIN_TABLES['arduino-uno']).digital.includes('A0'));
 });

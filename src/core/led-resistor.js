@@ -25,6 +25,17 @@ export function canonicalLedColor(value) {
     return LED_COLOR_PROFILES[normalized] ? normalized : COLOR_ALIASES[normalized] || 'red';
 }
 
+/**
+ * The LEDs inside a display that has no resistors of its own: each bar's own pin,
+ * and the pins its current leaves by (either COM pin of a 7-segment digit).
+ */
+export function bareLeds(definition) {
+    const display = [definition?.simulation].flat().find(item => item?.kind === 'led-array');
+    return (display?.leds || []).map(([pinId, returnPin]) => ({
+        pinId, returnPins: display.joined?.find(pins => pins.includes(returnPin)) || [returnPin],
+    }));
+}
+
 function nextE12(value) {
     const target = Math.max(1, Number(value));
     for (let decade = 0.1; decade <= 100_000_000; decade *= 10) {

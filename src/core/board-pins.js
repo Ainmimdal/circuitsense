@@ -20,9 +20,11 @@ export const BOARD_PIN_FORMAT = 'elera-board-pins-v1';
 
 // Capability tokens used in board files. `digital` means a general-purpose
 // pin that Auto Wire may hand out for digital signals; UART pins are left out
-// of it on purpose so they are only used when nothing else is free.
+// of it on purpose so they are only used when nothing else is free. `gpio`
+// means the pin also works as a digital pin (A0 on an Uno), but Auto Wire keeps
+// it for analog parts and only uses it for a digital signal when asked.
 export const BOARD_PIN_CAPABILITIES = Object.freeze([
-    'digital', 'pwm', 'analog', 'i2c_sda', 'i2c_scl', 'uart_rx', 'uart_tx', 'power', 'ground',
+    'digital', 'gpio', 'pwm', 'analog', 'i2c_sda', 'i2c_scl', 'uart_rx', 'uart_tx', 'power', 'ground',
 ]);
 
 export const BOARD_PIN_EXITS = Object.freeze(['up', 'down', 'left', 'right']);
@@ -102,6 +104,7 @@ export function deriveAutoWirePins(table) {
     return {
         logicVoltage: table.logicVoltage,
         digital: pinsWith(table, 'digital'),
+        gpio: pinsWith(table, 'gpio'),
         pwm: pinsWith(table, 'pwm'),
         analog: pinsWith(table, 'analog'),
         i2c: sda || scl ? { sda: sda || null, scl: scl || null } : null,
