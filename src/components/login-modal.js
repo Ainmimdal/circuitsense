@@ -555,7 +555,11 @@ class LoginModal extends LitElement {
     }
 
     _savePreferences() {
-        this._editorPreferences = saveEditorPreferences(this._editorPreferences);
+        // The Ortho/Free toolbar toggle owns manualWireMode; keep its latest value.
+        this._editorPreferences = saveEditorPreferences({
+            ...this._editorPreferences,
+            manualWireMode: loadEditorPreferences().manualWireMode,
+        });
         this._saveAiSettings();
     }
 

@@ -238,6 +238,12 @@ export class InteractionController extends EventTarget {
         const from = resolveConnectionWorldPoint(this.store.project, this.state.from);
         if (!from || !point) return [];
         const points = [{ ...from }, ...(this.state.waypoints || []).map(item => ({ ...item }))];
+        if (this.store.manualWireMode === 'freestyle') {
+            // Freestyle draws a straight leg from the last point to the pointer,
+            // so a wire can run diagonally the way a real jumper lies.
+            pushUnique(points, snapPoint(point, snap, gridSize, from));
+            return points;
+        }
         const previous = points.at(-2), current = points.at(-1);
         const previousAxis = segmentAxis(previous, current);
         const startAxis = previousAxis

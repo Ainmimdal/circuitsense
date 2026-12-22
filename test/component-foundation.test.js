@@ -84,6 +84,11 @@ test('editor preferences persist optional Auto Wire LED helpers', () => {
     assert.equal(loadEditorPreferences(storage).autoWireLedResistors, true);
     saveEditorPreferences({ autoWireLedResistors: false }, storage);
     assert.equal(loadEditorPreferences(storage).autoWireLedResistors, false);
+    assert.equal(loadEditorPreferences(storage).manualWireMode, 'orthogonal');
+    saveEditorPreferences({ manualWireMode: 'freestyle' }, storage);
+    assert.equal(loadEditorPreferences(storage).manualWireMode, 'freestyle');
+    saveEditorPreferences({ manualWireMode: 'diagonal?' }, storage);
+    assert.equal(loadEditorPreferences(storage).manualWireMode, 'orthogonal');
 });
 
 test('built-in visual pin overrides persist separately from electrical component metadata', () => {
