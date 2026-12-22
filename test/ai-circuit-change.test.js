@@ -138,6 +138,9 @@ test('a button in line with an LED is wired as asked, with a resistor and no boa
         ['uno.5V to b.1.l', 'b.2.l to a.A', 'a.C to uno.GND'],
         ['uno.5V to b.1.l', 'b.2.l to a.A'],
         ['5V to b', 'b to a'],
+        // Both legs named are on the same side of the button.
+        ['uno.5V to b.1.l', 'b.1.r to a.A', 'a.C to uno.GND'],
+        ['a.A to b.2.l', 'b.2.l to uno.5V', 'a.C to uno.GND'],
     ];
     for (const wires of wirings) {
         const { store } = workspace({ add: [{ part: 'led', id: 'a' }, { part: 'pushbutton', id: 'b' }], wires });
@@ -146,8 +149,9 @@ test('a button in line with an LED is wired as asked, with a resistor and no boa
             const resistor = part(store, 'resistor');
             assert.equal(store.project.components.filter(item => item.definitionId === 'resistor').length, 1, name);
             assert.deepEqual(partsOnIoPins(store), [], name);
-            assert.ok(joined(store, ['b', '1.l'], [part(store, 'arduino-uno').id, '5V']), name);
-            assert.ok(['1', '2'].some(pin => joined(store, ['b', '2.l'], [resistor.id, pin])), name);
+            const [power, load] = joined(store, ['b', '1.l'], [part(store, 'arduino-uno').id, '5V']) ? ['1.l', '2.l'] : ['2.l', '1.l'];
+            assert.ok(joined(store, ['b', power], [part(store, 'arduino-uno').id, '5V']), name);
+            assert.ok(['1', '2'].some(pin => joined(store, ['b', load], [resistor.id, pin])), name);
             assert.ok(['1', '2'].some(pin => joined(store, ['a', 'A'], [resistor.id, pin])), name);
             assert.ok(boardPinOf(store.project, part(store, 'led'), 'C').pinId.startsWith('GND'), name);
             assert.deepEqual(validatePhysicalProject(store.project).all.filter(item => item.severity !== 'info'), [], name);

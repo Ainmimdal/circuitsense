@@ -281,7 +281,7 @@ class ChangePlanner {
 
     connect(items) {
         let wires = items.map((item, index) => ({ field: `wires[${index}]`, ends: this.wire(item, `wires[${index}]`) }));
-        this.#spreadBareLegs(wires, items);
+        this.#useBothSides(wires, items);
         wires = this.#dropLedResistors(wires);
         const asWritten = this.#wiredAsWritten(wires);
         this.#freeRewiredLegs(wires, asWritten);
@@ -297,14 +297,22 @@ class ChangePlanner {
         this.#finishSupplies(asWritten);
     }
 
-    /** "5V to the button, the button to the LED" means two different legs, even when neither is named. */
-    #spreadBareLegs(wires, items) {
+    /**
+     * "5V to the button, the button to the LED" means the two sides of the button. A model may
+     * name no leg, or two legs that are on the same side (1.l and 1.r) and always joined.
+     */
+    #useBothSides(wires, items) {
         const names = items.flatMap(item => (item && typeof item === 'object' ? [item.from, item.to] : [String(item)]));
         for (const component of this.draft.components.filter(item => TWO_LEGGED.has(item.definitionId))) {
-            const ends = wires.flatMap(wire => wire.ends).filter(end => end.component === component);
+            const mine = wires.filter(wire => wire.ends.some(end => end.component === component));
+            const ends = mine.flatMap(wire => wire.ends).filter(end => end.component === component);
             const named = names.some(name => String(name).toLowerCase().includes(`${component.id.toLowerCase()}.`));
-            if (ends.length !== 2 || ends[0].pinId !== ends[1].pinId || named) continue;
-            ends[1].pinId = Object.entries(getComponentDef(component.definitionId).autoWire).find(([, role]) => role === PIN.GND)[0];
+            const side = end => autoWireLeg(component.definitionId, end.pinId);
+            if (ends.length !== 2 || side(ends[0]) !== side(ends[1])) continue;
+            const feeds = wire => wire.ends.some(end => isController(end.component) && supplyRoleOfBoardPin(end.component, end.pinId) !== PIN.GND);
+            const inLine = mine.some(feeds) && mine.some(wire => this.#isSeriesLeg(wires, wire, component));
+            if (named && !inLine) continue;
+            ends[1].pinId = Object.keys(getComponentDef(component.definitionId).autoWire).find(pinId => pinId !== side(ends[0]));
         }
     }
 
