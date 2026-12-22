@@ -2,6 +2,7 @@ export const EDITOR_PREFERENCES_STORAGE_KEY = 'elera_editor_preferences';
 
 export const DEFAULT_EDITOR_PREFERENCES = Object.freeze({
     autoWireLedResistors: true,
+    manualWireMode: 'orthogonal',
 });
 
 export function normalizeEditorPreferences(raw = {}) {
@@ -9,6 +10,7 @@ export function normalizeEditorPreferences(raw = {}) {
         ...DEFAULT_EDITOR_PREFERENCES,
         ...raw,
         autoWireLedResistors: raw.autoWireLedResistors !== false,
+        manualWireMode: raw.manualWireMode === 'freestyle' ? 'freestyle' : 'orthogonal',
     };
 }
 

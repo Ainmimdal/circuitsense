@@ -236,3 +236,28 @@ test('an occupied hole in a full strip is still refused', () => {
     assert.equal(controller.activateTerminal(hole('C14')), 'blocked');
     assert.equal(controller.state.type, 'idle');
 });
+
+test('Free mode draws a straight wire while Ortho mode bends it at right angles', () => {
+    for (const mode of ['freestyle', 'orthogonal']) {
+        const store = new PhysicalCircuitStore({ load: false });
+        store.manualWireMode = mode;
+        const controller = new InteractionController(store);
+        const board = store.project.surfaces[0];
+        const hole = holeId => ({ type: 'surface-hole', surfaceId: board.id, holeId });
+        assert.equal(controller.activateTerminal(hole('A30')), 'started');
+        const bend = { x: holeWorldPosition(board, 'F27').x + 1.3, y: holeWorldPosition(board, 'F27').y + 0.9 };
+        controller.addWireWaypoint(bend, { snap: false });
+        assert.equal(controller.activateTerminal(hole('J25')), 'completed');
+        const waypoints = store.project.wires.at(-1).route.waypoints;
+        if (mode === 'freestyle') {
+            assert.deepEqual(waypoints, [bend]);
+        } else {
+            const points = [resolveConnectionWorldPoint(store.project, hole('A30')), ...waypoints, resolveConnectionWorldPoint(store.project, hole('J25'))];
+            for (let index = 1; index < points.length; index++) {
+                const [a, b] = [points[index - 1], points[index]];
+                assert.ok(Math.abs(a.x - b.x) < 1e-6 || Math.abs(a.y - b.y) < 1e-6, 'every orthogonal leg is horizontal or vertical');
+            }
+            assert.ok(waypoints.length > 1);
+        }
+    }
+});

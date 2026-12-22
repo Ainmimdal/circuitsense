@@ -64,7 +64,7 @@ Connections use component-pin or surface-hole references. Auto Wire persists com
 
 Every stable breadboard socket has a derived occupancy record: `FREE`, `COMPONENT_PIN`, or `WIRE_ENDPOINT`. Auto Wire first collapses mounted pins that already share fixed copper, then chooses a minimum connecting set across the remaining physical islands and reserves unique free sockets. Mixed nets terminate at a free socket in the mounted pin's group and continue normally to an off-board pin. Component routing bounds are independent keepouts rather than occupied holes.
 
-Wires store semantic endpoints separately from route mode/waypoints. Automatic routes resolve current endpoint world positions and score orthogonal candidates using length, bends, crossings, obstacles, crowding and awkward fan-out. Manual waypoints are supported by the model. Moving a surface recomputes route geometry while keeping the wire's endpoints unchanged.
+Wires store semantic endpoints separately from route mode/waypoints. Automatic routes resolve current endpoint world positions and score orthogonal candidates using length, bends, crossings, obstacles, crowding and awkward fan-out. Manual waypoints are supported by the model. The toolbar's Wire mode sets how a hand-drawn wire is shaped: Ortho bends every leg to horizontal and vertical, Free draws straight (often diagonal) legs between the clicked points. The choice is saved in the editor preferences (`manualWireMode`), and Auto Wire, Auto Layout and Clean always produce orthogonal routes. Moving a surface recomputes route geometry while keeping the wire's endpoints unchanged.
 
 ## Mutation, persistence and rendering
 
