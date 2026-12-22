@@ -163,7 +163,17 @@ function hintedPin(component, pinId, type, state, used, i2cUsed) {
     if (!hint || hint.controllerId !== state.controller.id || used.has(hint.boardPin)) return null;
     const role = { [PIN.PWM]: 'pwm', [PIN.ANALOG]: 'analog' }[type] || 'digital';
     if (i2cUsed && Object.values(state.pins.i2c || {}).includes(hint.boardPin)) return null;
-    return (state.pins[role] || []).includes(hint.boardPin) ? hint.boardPin : null;
+    const allowed = [...(state.pins[role] || []), ...(getComponentDef(component.componentId)?.pwmOptional ? state.pins.digital || [] : [])];
+    return allowed.includes(hint.boardPin) ? hint.boardPin : null;
+}
+
+/**
+ * The board pin someone asked for by name ("an LED on pin 9"), as
+ * `requestedPins: { A: { controllerId, boardPin } }` on the component. It is
+ * used as asked: whoever sets it has checked that the pin is free and suitable.
+ */
+function requestedPin(component, pinId) {
+    return component.requestedPins?.[pinId] || null;
 }
 
 function simulateComponentAssignment(component, state, pinPositionFor) {
@@ -175,6 +185,14 @@ function simulateComponentAssignment(component, state, pinPositionFor) {
     let distance = 0;
     let i2cUsed = state.i2cUsed || hasI2cRole(component);
     for (const [pinId, type] of openPins(component)) {
+        const asked = requestedPin(component, pinId);
+        if (asked) {
+            if (asked.controllerId !== state.controller.id) return null;
+            assignments.push({ pinId, type, boardPin: asked.boardPin, fresh: false });
+            if (!pinRoleIsShared(type)) { used.add(asked.boardPin); kept.add(asked.boardPin); }
+            distance += positionDistance(component, state.controller, pinId, asked.boardPin, pinPositionFor);
+            continue;
+        }
         const sourcePosition = pinPositionFor?.(component.id, pinId) || null;
         const choose = taken => boardPinFor(type, taken, i2cUsed, definition.avoidPins || [], sourcePosition,
             state.controller.id, pinPositionFor, state.pins, supplyRangeFor(component, definition));
@@ -256,6 +274,11 @@ export function planAutoWire({
     for (const component of eligible) for (const hint of Object.values(component.pinHints || {})) {
         const state = states.get(hint.controllerId);
         if (state) (state.hinted ||= new Set()).add(hint.boardPin);
+    }
+    // Requested pins are taken before any part gets to choose. Supply pins can be shared.
+    for (const component of eligible) for (const asked of Object.values(component.requestedPins || {})) {
+        const state = states.get(asked.controllerId);
+        if (state && !state.pins.power?.includes(asked.boardPin) && !state.pins.ground?.includes(asked.boardPin)) state.used.add(asked.boardPin);
     }
     const orderedEligible = [...eligible].sort((a, b) =>
         Number(Boolean(preservedOwners.get(b.id))) - Number(Boolean(preservedOwners.get(a.id))) ||

@@ -78,7 +78,7 @@ test('when Groq rate-limits one model, the next model answers', async () => {
     const groq = fakeGroq(body => body.model === GROQ_MODELS[0]
         ? Response.json({ error: { message: 'rate limited' } }, { status: 429 })
         : toolAnswer());
-    const response = await handleAiRequest(ask({ messages }, { ip: '5.5.5.5' }), { GROQ_API_KEY: 'k' }, groq.fetchImpl);
+    const response = await handleAiRequest(ask({ messages }, { ip: '5.5.5.5' }), { GROQ_API_KEY: 'limited' }, groq.fetchImpl);
     assert.equal(response.status, 200);
     assert.deepEqual(groq.calls.map(call => call.body.model), GROQ_MODELS.slice(0, 2));
 });
@@ -133,7 +133,7 @@ test('when every Gemini model is busy, Groq answers', async () => {
     const provider = fakeGroq(body => GEMINI_MODELS.includes(body.model)
         ? Response.json({ error: { message: 'quota' } }, { status: 429 })
         : toolAnswer());
-    const response = await handleAiRequest(ask({ messages }, { ip: '2.2.2.2' }), { GEMINI_API_KEY: 'g', GROQ_API_KEY: 'k' }, provider.fetchImpl);
+    const response = await handleAiRequest(ask({ messages }, { ip: '2.2.2.2' }), { GEMINI_API_KEY: 'busy', GROQ_API_KEY: 'k' }, provider.fetchImpl);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('X-Elera-Model'), GROQ_MODELS[0]);
     assert.deepEqual(provider.calls.map(call => call.body.model), [...GEMINI_MODELS, GROQ_MODELS[0]]);
@@ -146,6 +146,46 @@ test('a request too large for one Groq model tries the next one', async () => {
     const response = await handleAiRequest(ask({ messages }, { ip: '2.2.2.3' }), { GROQ_API_KEY: 'k' }, provider.fetchImpl);
     assert.equal(response.status, 200);
     assert.deepEqual(provider.calls.map(call => call.body.model), GROQ_MODELS.slice(0, 2));
+});
+
+test('a model that said it is busy is asked last for a while', async () => {
+    const provider = fakeGroq(body => body.model === GEMINI_MODELS[0]
+        ? Response.json({ error: { message: 'quota' } }, { status: 429 })
+        : toolAnswer());
+    const env = { GEMINI_API_KEY: 'cooling', GROQ_API_KEY: 'k' };
+    for (const ip of ['2.2.3.1', '2.2.3.2']) {
+        assert.equal((await handleAiRequest(ask({ messages }, { ip }), env, provider.fetchImpl)).status, 200);
+    }
+    assert.deepEqual(provider.calls.map(call => call.body.model), [GEMINI_MODELS[0], GEMINI_MODELS[1], GEMINI_MODELS[1]]);
+});
+
+test('a slow model does not hold the student up: the next one is asked too and the first good answer wins', async () => {
+    let slowWasStopped = false;
+    const asked = [];
+    const fetchImpl = (url, options) => {
+        const { model } = JSON.parse(options.body);
+        asked.push(model);
+        if (model !== GEMINI_MODELS[0]) return Promise.resolve(toolAnswer());
+        return new Promise((resolve, reject) => options.signal.addEventListener('abort', () => {
+            slowWasStopped = true;
+            reject(options.signal.reason);
+        }));
+    };
+    const response = await handleAiRequest(ask({ messages }, { ip: '2.2.4.1' }), { GEMINI_API_KEY: 'slow', AI_HEDGE_MS: '20' }, fetchImpl);
+    assert.equal(response.headers.get('X-Elera-Model'), GEMINI_MODELS[1]);
+    assert.deepEqual(asked, GEMINI_MODELS.slice(0, 2));
+    assert.equal(slowWasStopped, true);
+});
+
+test('a failure from the second model does not beat a slow but good first model', async () => {
+    const fetchImpl = async (url, options) => {
+        if (JSON.parse(options.body).model !== GROQ_MODELS[0]) return Response.json({ error: { message: 'bad tool call' } }, { status: 400 });
+        await new Promise(resolve => setTimeout(resolve, 60));
+        return toolAnswer();
+    };
+    const response = await handleAiRequest(ask({ messages }, { ip: '2.2.4.2' }), { GROQ_API_KEY: 'slow-good', AI_HEDGE_MS: '10' }, fetchImpl);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('X-Elera-Model'), GROQ_MODELS[0]);
 });
 
 test('without any provider secret the relay says the free model is not set up', async () => {

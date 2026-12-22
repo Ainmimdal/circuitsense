@@ -51,14 +51,17 @@ function componentConnections(project) {
         }));
 }
 
-function plannerComponents(project, wiring) {
+function plannerComponents(project, wiring, requestedPins = null) {
     return project.components.map(component => {
         const transform = componentWorldTransform(project, component);
+        const asked = requestedPins?.get(component.id);
         return {
             ...wiring.get(component.id),
+            ...(asked ? { requestedPins: asked } : {}),
             id: component.id,
             componentId: component.definitionId,
-            controllerId: component.properties?.controllerId || component.properties?.provenance?.controllerId,
+            controllerId: (asked && Object.values(asked)[0]?.controllerId) ||
+                component.properties?.controllerId || component.properties?.provenance?.controllerId,
             x: transform.x,
             y: transform.y,
             rotation: component.placement?.rotation || 0,
@@ -84,14 +87,14 @@ function colorForConnection(connection, index) {
     return SIGNAL_COLORS[index % SIGNAL_COLORS.length];
 }
 
-function buildAutoWirePlan(project, componentIds = null, preferences = loadEditorPreferences()) {
+function buildAutoWirePlan(project, componentIds = null, preferences = loadEditorPreferences(), requestedPins = null) {
     const eligible = project.components.filter(component => {
         const definition = getComponentDef(component.definitionId);
         return (!componentIds || componentIds.includes(component.id)) && definition?.autoWire && !definition.isBoard;
     });
     const existing = readExistingWiring(project);
     const result = planAutoWire({
-        components: plannerComponents(project, existing.wiring),
+        components: plannerComponents(project, existing.wiring, requestedPins),
         reservedPins: existing.reservedPins,
         connections: componentConnections(project),
         componentIds,
@@ -185,7 +188,6 @@ function publicWireResult(result, eligible) {
     };
 }
 
-/** Apply metadata-driven Auto Wire to the active physical project without moving anything. */
 /** Why Auto Wire or Auto Layout stopped, in words a student can act on. */
 export function describeAutomationFailure(result) {
     const codes = result?.errors || [];
@@ -204,16 +206,11 @@ export function describeAutomationFailure(result) {
     return 'Check the circuit for errors in the bar below, then try again.';
 }
 
+/** Apply metadata-driven Auto Wire to the active physical project without moving anything. */
 export function autoWirePhysicalStore(store, { componentIds = null, preferences = loadEditorPreferences() } = {}) {
-    const { result, eligible } = buildAutoWirePlan(store.project, componentIds, preferences);
-    if (result.status !== 'success') return publicWireResult(result, eligible);
-    const { prepared, realization } = preparedAutoWireProject(store.project, result);
-    if (realization.status !== 'success') {
-        return { ...publicWireResult(result, eligible), status: 'failure', success: 0,
-            diagnostics: realization.diagnostics, errors: realization.diagnostics.map(item => item.code) };
-    }
-    store.transaction('auto-wire', project => Object.assign(project, prepared));
-    return publicWireResult(result, eligible);
+    const { project: wired, ...result } = planWiredProject(store.project, { componentIds, preferences });
+    if (result.status === 'success') store.transaction('auto-wire', project => Object.assign(project, wired));
+    return result;
 }
 
 function isController(component) {
@@ -1178,8 +1175,8 @@ function bestArrangement(source, wired, connections) {
 }
 
 /** Auto Wire a copy of the project, arrange it and return the tidiest result, without touching the store. */
-function wiredArrangement(project, componentIds) {
-    const plan = buildAutoWirePlan(project, componentIds);
+function wiredArrangement(project, componentIds, { preferences, requestedPins = null } = {}) {
+    const plan = buildAutoWirePlan(project, componentIds, preferences, requestedPins);
     const wireResult = publicWireResult(plan.result, plan.eligible);
     const failed = diagnostics => ({ failure: { ...wireResult, status: 'failure', success: 0,
         diagnostics, errors: diagnostics.map(item => item.code) } });
@@ -1212,6 +1209,32 @@ function alreadyTidy(project, best) {
     return readingCost(kept).total <= best.cost.total * WORTH_MOVING ? kept : null;
 }
 
+/**
+ * Wire (and, with `arrange`, also lay out) a copy of a project, using the board
+ * pins someone asked for: `requestedPins` is a Map of component id to
+ * `{ partPin: { controllerId, boardPin } }`. Returns `{ status, project }` or the
+ * failure; the project passed in is never changed. The AI assistant plans with it.
+ */
+export function planWiredProject(project, { componentIds = null, requestedPins = null, arrange = false, preferences = loadEditorPreferences() } = {}) {
+    if (arrange) {
+        const { best: first, wireResult, failure } = wiredArrangement(project, componentIds, { preferences, requestedPins });
+        if (failure) return failure;
+        // Starting again from the tidy result can still find a better order.
+        const second = wiredArrangement(first.project, componentIds, { preferences, requestedPins }).best;
+        const best = second && second.cost.total < first.cost.total ? second : first;
+        // Arranging twice should not shuffle a circuit that is tidy already.
+        return { ...wireResult, project: alreadyTidy(project, best) || best.project, layout: best.layout };
+    }
+    const { result, eligible } = buildAutoWirePlan(project, componentIds, preferences, requestedPins);
+    if (result.status !== 'success') return publicWireResult(result, eligible);
+    const { prepared, realization } = preparedAutoWireProject(project, result);
+    if (realization.status !== 'success') {
+        return { ...publicWireResult(result, eligible), status: 'failure', success: 0,
+            diagnostics: realization.diagnostics, errors: realization.diagnostics.map(item => item.code) };
+    }
+    return { ...publicWireResult(result, eligible), project: prepared };
+}
+
 /** Preserve the user-facing convenience pipeline: Auto Wire -> Layout -> Route. */
 export function autoLayoutPhysicalStore(store, { wire = true, componentIds = null } = {}) {
     if (!wire) {
@@ -1221,13 +1244,8 @@ export function autoLayoutPhysicalStore(store, { wire = true, componentIds = nul
         store.transaction('auto-layout', project => Object.assign(project, arranged));
         return { status: 'success', wireResult: null, layout };
     }
-    const { best: first, wireResult, failure } = wiredArrangement(store.project, componentIds);
-    if (failure) return failure;
-    // Starting again from the tidy result can still find a better order.
-    const second = wiredArrangement(first.project, componentIds).best;
-    const best = second && second.cost.total < first.cost.total ? second : first;
-    // A second press of the button should not shuffle a circuit that is tidy already.
-    const result = alreadyTidy(store.project, best) || best.project;
-    store.transaction('auto-layout', project => Object.assign(project, result));
-    return { status: 'success', wireResult, layout: best.layout };
+    const { project: arranged, layout, ...wireResult } = planWiredProject(store.project, { componentIds, arrange: true });
+    if (!arranged) return wireResult;
+    store.transaction('auto-layout', project => Object.assign(project, arranged));
+    return { status: 'success', wireResult, layout };
 }

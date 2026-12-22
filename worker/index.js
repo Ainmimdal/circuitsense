@@ -17,7 +17,13 @@ const SKIP_SIGNATURE = 'skip_thought_signature_validator';
 const MESSAGE_FIELDS = ['role', 'content', 'name', 'tool_calls', 'tool_call_id'];
 const MAX_BODY_BYTES = 768 * 1024;
 const MAX_OUTPUT_TOKENS = 8192;
-const TIMEOUT_MS = 90_000;
+const TIMEOUT_MS = 30_000;
+// Free models sometimes sit in a queue for a long time. After this wait the next model is asked too,
+// and the first good answer wins.
+const HEDGE_AFTER_MS = 5_000;
+// A model that said "too many requests" is asked last for this long, so the next request does not wait on it.
+const BUSY_MS = 30_000;
+const busyUntil = new Map();
 // Used only where the AI_RATE_LIMIT binding is missing (local tests): per isolate, per minute.
 const FALLBACK_REQUESTS_PER_MINUTE = 60;
 const recentByAddress = new Map();
@@ -102,49 +108,85 @@ function providerBody(request, model, { withReasoning = true } = {}) {
     return body;
 }
 
+const busyKey = (model, env) => `${isGemini(model) ? env.GEMINI_API_KEY : env.GROQ_API_KEY}:${model}`;
+
+function markBusy(model, env, response) {
+    const seconds = Number(response.headers.get('retry-after'));
+    busyUntil.set(busyKey(model, env), Date.now() + (seconds > 0 ? Math.min(seconds * 1000, 10 * BUSY_MS) : BUSY_MS));
+}
+
 function modelOrder(request, env) {
     const available = [
         ...(env.GEMINI_API_KEY ? GEMINI_MODELS : []),
         ...(env.GROQ_API_KEY ? GROQ_MODELS : []),
     ];
     const requested = available.includes(request.model) ? request.model : available[0];
-    return [requested, ...available.filter(model => model !== requested)];
+    const order = [requested, ...available.filter(model => model !== requested)];
+    const isBusy = model => (busyUntil.get(busyKey(model, env)) || 0) > Date.now();
+    return [...order.filter(model => !isBusy(model)), ...order.filter(isBusy)];
 }
 
-async function callProvider(model, body, env, fetchImpl) {
+async function callProvider(model, body, env, fetchImpl, signal) {
     const gemini = isGemini(model);
     return fetchImpl(`${gemini ? env.GEMINI_BASE_URL || GEMINI_BASE_URL : env.GROQ_BASE_URL || GROQ_BASE_URL}/chat/completions`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${gemini ? env.GEMINI_API_KEY : env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
     });
 }
 
-async function relay(request, env, fetchImpl) {
-    let last = null;
-    for (const model of modelOrder(request, env)) {
-        let response;
-        try {
-            response = await callProvider(model, providerBody(request, model), env, fetchImpl);
-            // An older Gemini model may not take reasoning_effort; ask once more without it.
-            if (response.status === 400 && isGemini(model)) {
-                response = await callProvider(model, providerBody(request, model, { withReasoning: false }), env, fetchImpl);
-            }
-        } catch (error) {
-            last = fail(504, error?.name === 'TimeoutError' ? 'The free AI model took too long. Try again.' : 'Could not reach the free AI model. Try again.');
-            continue;
+/** Ask one model. `done` is an answer for the browser, `failed` means another model may still answer. */
+async function askModel(model, request, env, fetchImpl, signal) {
+    let response;
+    try {
+        response = await callProvider(model, providerBody(request, model), env, fetchImpl, signal);
+        // An older Gemini model may not take reasoning_effort; ask once more without it.
+        if (response.status === 400 && isGemini(model)) {
+            response = await callProvider(model, providerBody(request, model, { withReasoning: false }), env, fetchImpl, signal);
         }
-        // A rate limit, a request too large for one model's quota, or an outage: the next model may still answer.
-        // Any Gemini failure (a bad or missing key included) falls through to the next model too.
-        if (!response.ok && (isGemini(model) || [404, 413, 429, 503].includes(response.status))) {
-            last = response;
-            continue;
-        }
-        return new Response(response.body, {
+        if (response.status === 429) markBusy(model, env, response);
+        // Any failure (a rate limit, a request too large for one model, a malformed tool call, an outage)
+        // is this model's own: the next one may still answer.
+        if (!response.ok) return { failed: response };
+        // Read it here, so a model that starts to answer and then stalls does not win.
+        const body = await response.text();
+        return { done: new Response(body, {
             status: response.status,
             headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Elera-Model': model },
-        });
+        }) };
+    } catch (error) {
+        return { failed: fail(504, error?.name === 'TimeoutError' ? 'The free AI model took too long. Try again.' : 'Could not reach the free AI model. Try again.') };
+    }
+}
+
+async function relay(request, env, fetchImpl) {
+    const waiting = modelOrder(request, env);
+    const running = new Map();
+    const stop = new AbortController();
+    const hedgeAfter = Number(env.AI_HEDGE_MS) || HEDGE_AFTER_MS;
+    let last = null;
+    const askNext = () => {
+        const model = waiting.shift();
+        running.set(model, askModel(model, request, env, fetchImpl, stop.signal).then(result => ({ model, ...result })));
+    };
+    askNext();
+    while (running.size) {
+        let timer;
+        const slow = new Promise(resolve => { timer = waiting.length ? setTimeout(resolve, hedgeAfter, { slow: true }) : null; });
+        const result = await Promise.race([...running.values(), slow]);
+        clearTimeout(timer);
+        if (result.done) {
+            running.clear();
+            stop.abort();
+            return result.done;
+        }
+        if (!result.slow) {
+            running.delete(result.model);
+            last = result.failed;
+        }
+        // One model failed or is slow: bring in the next one.
+        if (waiting.length) askNext();
     }
     if ([413, 429].includes(last?.status)) {
         return fail(429, 'The free AI model has reached its limit for now. Wait a minute, or add your own API key in AI settings.', 'rate_limit');

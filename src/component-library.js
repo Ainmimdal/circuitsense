@@ -208,6 +208,7 @@ export const componentLibrary = {
             '2': PIN.GND,
         },
         autoWire: { '1': PIN.PWM, '2': PIN.GND },
+        pwmOptional: true,
         connectorType: 'male',
         breadboard: { mountable: true, required: true, footprintId: 'buzzer-2.54' },
         simulation: { kind: 'buzzer', pins: ['1', '2'] },

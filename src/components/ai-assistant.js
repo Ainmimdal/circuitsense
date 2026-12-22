@@ -2,7 +2,7 @@
 import { LitElement, html, css } from 'lit';
 import { EleraAiAgent } from '../ai/agent.js';
 import { loadAiSettings, providerDefinition } from '../ai/config.js';
-import { highlightCode, isWholeSketch, parseInline, parseMarkdownBlocks, splitFencedCode, toolDisplayName } from '../ai/message-format.js';
+import { highlightCode, isWholeSketch, parseInline, parseMarkdownBlocks, splitFencedCode } from '../ai/message-format.js';
 import { physicalCircuitStore } from '../physical/circuit-store.js';
 import { faIcon } from '../utils/fa-icons.js';
 import { logActivity } from '../persistence/activity-log.js';
@@ -232,140 +232,36 @@ class AiAssistant extends LitElement {
       flex-shrink: 0;
     }
 
-    /* Tool call block */
-    .toolcall {
-      background: #0c0c0e;
-      border: 1px solid #27272a;
-      border-radius: 8px;
-      overflow: hidden;
-      font-family: var(--font-tech, '0xProto', monospace);
-    }
-
-    .toolcall-header {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 8px 12px;
-      background: #18181b;
-      border-bottom: 1px solid #27272a;
-      cursor: pointer;
-      list-style: none;
-      user-select: none;
-    }
-
-    .toolcall-header::-webkit-details-marker { display: none; }
-    .toolcall-header::before {
-      content: '';
-      width: 0;
-      height: 0;
-      border-top: 4px solid transparent;
-      border-bottom: 4px solid transparent;
-      border-left: 5px solid currentColor;
-      color: #71717a;
-      transform-origin: 2px 4px;
-      transition: transform 0.15s ease;
-      flex-shrink: 0;
-    }
-    .toolcall[open] > .toolcall-header::before { transform: rotate(90deg); }
-    .toolcall:not([open]) > .toolcall-header { border-bottom: 0; }
-    .toolcall-header:focus-visible {
-      outline: 2px solid var(--primary-hover);
-      outline-offset: -2px;
-    }
-
-    .toolcall-header .fn-icon {
-      font-size: 11px;
-      color: var(--text);
-      display: inline-flex;
-    }
-
-    .panel-header svg,
-    .empty-state svg,
-    .toolcall-header svg,
-    .code-header svg {
-      width: 1em;
-      height: 1em;
-    }
-
-    .toolcall-header .fn-name {
-      font-size: 11px;
-      color: var(--text);
-      font-weight: 600;
-      flex: 1;
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .toolcall-header .status {
-      margin-left: auto;
-      font-size: 10px;
-      padding: 2px 8px;
-      border-radius: 8px;
-      font-family: inherit;
-      flex-shrink: 0;
-      white-space: nowrap;
-    }
-
-    .toolcall-header .status.running {
-      background: rgba(234, 179, 8, 0.15);
-      color: #eab308;
-    }
-
-    .toolcall-header .status.done {
-      background: rgba(34, 197, 94, 0.15);
-      color: #22c55e;
-    }
-
-    .toolcall-header .status.pending { background: rgba(234, 179, 8, .15); color: #facc15; }
-    .toolcall-header .status.error,
-    .toolcall-header .status.rejected { background: rgba(239, 68, 68, .15); color: #f87171; }
-    .toolcall-header .status.skipped { background: rgba(113, 113, 122, .2); color: #a1a1aa; }
-
-    .toolcall-body {
+    /* A change to the circuit, in plain words */
+    .change-card {
       padding: 10px 12px;
-      font-size: 11px;
-      color: #71717a;
-      line-height: 1.5;
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-    }
-
-    .toolcall-body .key {
+      border: 1px solid var(--panel-border);
+      border-radius: 4px;
+      background: var(--panel);
       color: var(--text);
+      font: 12px/1.5 var(--font-ui, 'Public Sans', sans-serif);
     }
-
-    .toolcall-body .val {
-      color: #a1a1aa;
-    }
-
-    .tool-result {
-      padding: 8px 12px;
-      border-top: 1px solid #27272a;
-      color: #a1a1aa;
-      font-size: 10px;
-      line-height: 1.45;
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-      max-height: 110px;
-      overflow: auto;
-    }
+    .change-card strong { display: flex; align-items: center; gap: 7px; font-size: 12.5px; }
+    .change-card ul { margin: 6px 0 0; padding-left: 18px; }
+    .change-card li { margin: 2px 0; }
+    .change-card .muted { display: block; margin-top: 6px; color: var(--text-muted); }
+    .change-card.pending { border-color: var(--primary-hover); }
+    .change-card.rejected ul, .change-card.error ul { color: var(--text-muted); text-decoration: line-through; }
+    .change-card .approval-actions { padding: 10px 0 0; }
 
     .approval-actions { display: flex; gap: 7px; padding: 10px 12px 0; }
     .approval-actions button {
-      height: 30px;
-      padding: 0 10px;
+      height: 34px;
+      padding: 0 12px;
       border: 1px solid var(--panel-border);
       border-radius: 4px;
       color: var(--text);
       background: var(--panel);
-      font: 600 10px var(--font-ui, 'Public Sans', sans-serif);
+      font: 600 12px var(--font-ui, 'Public Sans', sans-serif);
       cursor: pointer;
     }
     .approval-actions .approve { background: var(--primary); border-color: var(--primary); }
     .approval-actions button:hover { background: var(--primary-hover); }
-    .approval-hint { padding: 5px 12px 0; color: var(--text-muted); font: 500 10px var(--font-ui, 'Public Sans', sans-serif); }
 
     /* Code block */
     .code-block {
@@ -587,7 +483,7 @@ class AiAssistant extends LitElement {
     .empty-state p, .thinking .label { color: var(--text-muted); }
     .empty-state .hint { color: var(--text-muted); }
     .empty-state .sparkle { color: var(--text-muted); }
-    .msg-user, .plan-block, .toolcall, .code-block, .premade-prompt, .input-row input {
+    .msg-user, .plan-block, .code-block, .premade-prompt, .input-row input {
       border-color: var(--panel-border);
       border-radius: 4px;
       background: var(--panel);
@@ -596,12 +492,8 @@ class AiAssistant extends LitElement {
     .plan-block .plan-title { color: var(--text-muted); text-transform: none; letter-spacing: 0; font-weight: 600; }
     .plan-block .plan-item { color: var(--text); }
     .plan-block .plan-item .dot, .thinking .dots span { border-radius: 50%; background: var(--primary-hover); }
-    .toolcall { font-family: var(--font-ui, 'Public Sans', sans-serif); }
-    .toolcall-header, .code-header { background: var(--panel); border-color: var(--panel-border); }
-    .toolcall-header .fn-icon, .toolcall-header .fn-name, .toolcall-body .key { color: var(--text); }
-    .toolcall-body, .toolcall-body .val, .code-header { color: var(--text-muted); }
-    .toolcall-header .status.running, .toolcall-header .status.done { background: var(--primary); color: var(--text); }
-    .toolcall-header .status { border-radius: 4px; }
+    .code-header { background: var(--panel); border-color: var(--panel-border); }
+    .code-header { color: var(--text-muted); }
     .premade-prompt:hover, .input-row input:focus { border-color: var(--primary-hover); background: var(--panel); }
     .input-row input { color: var(--text); }
     .input-row input::placeholder { color: var(--text-muted); }
@@ -699,7 +591,7 @@ class AiAssistant extends LitElement {
 
     async _handleAgentEvent(event) {
         if (event.type === 'thinking') {
-            this._messages = [...this._withoutThinking(), { type: 'thinking', text: 'Analyzing the circuit and available tools...' }];
+            this._messages = [...this._withoutThinking(), { type: 'thinking', text: event.round ? 'Checking the plan…' : 'Working it out…' }];
         } else if (event.type === 'assistant-text') {
             this._messages = [...this._withoutThinking(), { type: 'bot', text: event.text }];
         } else if (event.type === 'usage') {
@@ -720,7 +612,7 @@ class AiAssistant extends LitElement {
             const index = messages.findIndex(message => message.type === 'toolcall' && message.callId === event.callId);
             const next = {
                 type: 'toolcall', callId: event.callId, label: event.name,
-                args: event.args || {}, status: event.status, mutating: event.mutating,
+                args: event.args || {}, preview: event.preview || null, status: event.status, mutating: event.mutating,
             };
             if (index >= 0) messages[index] = { ...messages[index], ...next };
             else messages.push(next);
@@ -731,11 +623,21 @@ class AiAssistant extends LitElement {
             if (index >= 0) messages[index] = { ...messages[index], status: event.status, result: event.result };
             else messages.push({ type: 'toolcall', callId: event.callId, label: event.name, args: event.args || {}, status: event.status, result: event.result });
             this._messages = [...messages];
+            if (event.name === 'change_circuit' && event.status === 'done') this._showCircuit();
+        } else if (event.type === 'tool-retry') {
+            // The model's plan could not be made and it gets another try; nothing changed, so the student sees no failure.
+            logActivity('ai_retry', { tool: event.name, reason: event.result?.error || null });
         } else if (event.type === 'idle') {
             this._messages = this._withoutThinking();
         }
         await this.updateComplete;
         this._scrollBottom();
+    }
+
+    /** Bring the whole circuit into view, so the student sees what changed. */
+    _showCircuit() {
+        const target = structuredClone(physicalCircuitStore.project);
+        requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('elera-lesson-fit', { detail: target })));
     }
 
     _requestApproval(request) {
@@ -911,12 +813,18 @@ class AiAssistant extends LitElement {
         </div>`;
     }
 
-    _renderToolCallBody(args) {
-        return JSON.stringify(args, null, 2);
-    }
-
-    _statusLabel(status) {
-        return ({ pending: 'Approval needed', running: 'Running', done: 'Done', error: 'Failed', rejected: 'Rejected', skipped: 'Skipped' })[status] || status;
+    /** A change to the circuit in plain words, with the buttons that decide about it. */
+    _renderChangeCard(m) {
+        const title = { pending: 'Apply this change?', running: 'Changing your circuit…', done: 'Changed your circuit', error: 'This change did not work', rejected: 'You rejected this change', skipped: 'Suggested change' }[m.status] || 'Change';
+        return html`<div class="change-card ${m.status}">
+            <strong>${faIcon('bolt')} ${title}</strong>
+            <ul>${m.preview.map(line => html`<li>${line}</li>`)}</ul>
+            ${m.status === 'error' && m.result?.error ? html`<span class="muted">${m.result.error}</span>` : ''}
+            ${m.status === 'pending' ? html`<div class="approval-actions">
+                <button class="approve" @click=${() => this._resolveApproval(m.callId, true)}>Apply change</button>
+                <button @click=${() => this._resolveApproval(m.callId, false)}>Reject</button>
+            </div>` : ''}
+        </div>`;
     }
 
     render() {
@@ -1004,23 +912,8 @@ class AiAssistant extends LitElement {
           </div>`;
             case 'toolcall':
                 if (m.label === 'write_sketch') return this._renderSketchCard(m);
-                return html`
-          <details class="toolcall" ?open=${m.status === 'pending' || m.status === 'running'}>
-            <summary class="toolcall-header" title="Show or hide function call details">
-              <span class="fn-icon">${faIcon('bolt')}</span>
-              <span class="fn-name" title=${`${m.label}()`}>${toolDisplayName(m.label)}</span>
-              <span class="status ${m.status}">${this._statusLabel(m.status)}</span>
-            </summary>
-            ${m.status === 'pending' ? html`
-              <div class="approval-actions">
-                <button class="approve" @click=${() => this._resolveApproval(m.callId, true)}>Apply changes</button>
-                <button @click=${() => this._resolveApproval(m.callId, false)}>Reject</button>
-              </div>
-              <div class="approval-hint">Apply runs this step and the rest of this request. Reject stops the request.</div>
-            ` : ''}
-            <div class="toolcall-body">${this._renderToolCallBody(m.args)}</div>
-            ${m.result ? html`<div class="tool-result">${JSON.stringify(m.result, null, 2)}</div>` : ''}
-          </details>`;
+                if (!m.preview?.length) return '';
+                return this._renderChangeCard(m);
             default:
                 return '';
         }

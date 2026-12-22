@@ -103,6 +103,8 @@ export function componentPinRole(component, pinId) {
 export function requiredControllerCapabilities(component, pinId) {
     const definition = getComponentDef(component?.definitionId);
     const role = componentPinRole(component, pinId);
+    // tone() works on any output pin; Auto Wire still prefers a PWM pin.
+    if (role === PIN.PWM && definition.pwmOptional) return [PIN_CAPABILITY.DIGITAL_OUTPUT];
     if (role === PIN.PWM) return [PIN_CAPABILITY.PWM, PIN_CAPABILITY.DIGITAL_OUTPUT];
     if (role === PIN.ANALOG) return [PIN_CAPABILITY.ANALOG];
     if (role === PIN.I2C_SDA) return [PIN_CAPABILITY.I2C_SDA];

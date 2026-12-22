@@ -13,10 +13,12 @@ Elera's AI assistant works out of the box: **Free built-in model (no key needed)
 The browser posts an ordinary chat-completion request to `/api/ai/chat/completions` on the site itself. The Worker:
 
 - accepts it only from the site's own origin;
-- limits each visitor address to 60 requests a minute (the `AI_RATE_LIMIT` binding, counted per Cloudflare location). One circuit build takes several requests, and testers on one Wi-Fi share an address;
+- limits each visitor address to 60 requests a minute (the `AI_RATE_LIMIT` binding, counted per Cloudflare location). A circuit change takes one or two requests, and testers on one Wi-Fi share an address;
 - forwards only the chat-completion fields it knows (each message keeps only `role`, `content`, `name`, `tool_calls` and `tool_call_id`, because Groq rejects any other property), caps the answer at 8,192 tokens and allows only its own models;
 - adds the provider key from a secret (`GEMINI_API_KEY`, `GROQ_API_KEY`), which never reaches the browser;
-- tries the next model when one is rate-limited, says the request is too large for its quota (Groq's 413), or cannot serve it. Any Gemini error moves on too, so a missing or wrong Gemini key falls back to Groq. The model that answered is in the `X-Elera-Model` response header.
+- tries the next model when one fails for any reason (rate limit, request too large, bad key, outage). The model that answered is in the `X-Elera-Model` response header;
+- asks a model that answered "too many requests" last for the next 30 seconds (or for as long as its `Retry-After` header says), so later requests do not wait on it. Each Worker instance remembers this on its own;
+- asks the next model as well when one has not answered within 5 seconds (`AI_HEDGE_MS` changes this), and returns the first good answer. A single model gets at most 30 seconds.
 
 Models, in order:
 
@@ -33,7 +35,7 @@ Free quotas count tokens a minute, and every request re-sends the conversation, 
 
 - the circuit as a pin map (`uno = Arduino Uno`, then one line per group of joined pins such as `led1.A, r1.2`) instead of the project JSON with placements and hole ids, plus at most 15 validation findings;
 - only the newest project snapshot, and the last four user turns (older turns become a short summary);
-- only the tools a request needs: a code-only request ("explain my code", "fix the compile error") gets `read_sketch`, `write_sketch`, `inspect_circuit` and nothing that builds circuits (`requestIntent`);
+- five short tools and the parts library in one line per part, about 2,000 tokens in all. A code-only request ("explain my code", "fix the compile error") gets only `read_sketch` and `write_sketch` (`requestIntent`);
 - tool results cut at 6,000 characters.
 
 ## Code goes to the Code tab
