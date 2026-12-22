@@ -105,7 +105,7 @@ function existingControllerOwner(component, controllers, components, connections
     return selected ? byId.get(selected) : null;
 }
 
-function initialControllerState(controllers, connections) {
+function initialControllerState(controllers, connections, reservedPins = []) {
     const states = new Map(controllers.map(controller => [controller.id, {
         controller,
         pins: controllerDefinition(controller).autoWirePins,
@@ -122,6 +122,7 @@ function initialControllerState(controllers, connections) {
             if (Object.values(state.pins.i2c || {}).includes(pinId)) state.i2cUsed = true;
         }
     }
+    for (const { controllerId, pinId } of reservedPins) states.get(controllerId)?.used.add(pinId);
     return states;
 }
 
@@ -150,19 +151,38 @@ function supplyRangeFor(component, definition) {
     return { ...definition.supplyVoltage, drivesController };
 }
 
+/** The pins of a part that still need a wire. Pins the student wired are left alone. */
+function openPins(component) {
+    return Object.entries(getComponentDef(component.componentId)?.autoWire || {})
+        .filter(([pinId]) => !component.wiredPins?.[pinId]);
+}
+
+/** The board pin this part had last time, when it is still free and still does the job. */
+function hintedPin(component, pinId, type, state, used, i2cUsed) {
+    const hint = component.pinHints?.[pinId];
+    if (!hint || hint.controllerId !== state.controller.id || used.has(hint.boardPin)) return null;
+    const role = { [PIN.PWM]: 'pwm', [PIN.ANALOG]: 'analog' }[type] || 'digital';
+    if (i2cUsed && Object.values(state.pins.i2c || {}).includes(hint.boardPin)) return null;
+    return (state.pins[role] || []).includes(hint.boardPin) ? hint.boardPin : null;
+}
+
 function simulateComponentAssignment(component, state, pinPositionFor) {
     const definition = getComponentDef(component.componentId);
     const used = new Set(state.used);
+    // Pins other parts already have are the last to be handed out again.
+    const kept = new Set([...used, ...(state.hinted || [])]);
     const assignments = [];
     let distance = 0;
     let i2cUsed = state.i2cUsed || hasI2cRole(component);
-    for (const [pinId, type] of Object.entries(definition.autoWire || {})) {
+    for (const [pinId, type] of openPins(component)) {
         const sourcePosition = pinPositionFor?.(component.id, pinId) || null;
-        const boardPin = boardPinFor(type, used, i2cUsed, definition.avoidPins || [], sourcePosition,
+        const choose = taken => boardPinFor(type, taken, i2cUsed, definition.avoidPins || [], sourcePosition,
             state.controller.id, pinPositionFor, state.pins, supplyRangeFor(component, definition));
+        const hinted = pinRoleIsShared(type) ? null : hintedPin(component, pinId, type, state, used, i2cUsed);
+        const boardPin = hinted || (pinRoleIsShared(type) ? choose(used) : choose(kept) || choose(used));
         if (!boardPin) return null;
-        assignments.push({ pinId, type, boardPin });
-        if (!pinRoleIsShared(type)) used.add(boardPin);
+        assignments.push({ pinId, type, boardPin, fresh: !hinted });
+        if (!pinRoleIsShared(type)) { used.add(boardPin); kept.add(boardPin); }
         if (type === PIN.I2C_SDA || type === PIN.I2C_SCL) i2cUsed = true;
         distance += positionDistance(component, state.controller, pinId, boardPin, pinPositionFor);
     }
@@ -187,7 +207,7 @@ function chooseController(component, states, preservedOwner, pinPositionFor) {
 
 export function planAutoWire({
     components = [], connections = [], componentIds = null, pinPositionFor = null,
-    addLedResistors = true,
+    addLedResistors = true, reservedPins = [],
 } = {}) {
     const sourceComponents = clone(components);
     const sourceConnections = clone(connections);
@@ -195,6 +215,9 @@ export function planAutoWire({
     let nextConnections = clone(connections);
     const diagnostics = [];
     const addedComponents = [];
+    // Board pins chosen in this run. No sketch can rely on them yet, so Auto
+    // Layout may still trade them between parts to untangle the wires.
+    const freshPins = [];
     const controllerAssignments = {};
     const controllers = nextComponents.filter(controllerDefinition).sort((a, b) => stableCompare(a.id, b.id));
     if (!controllers.length) {
@@ -212,7 +235,8 @@ export function planAutoWire({
         existingControllerOwner(component, controllers, nextComponents, nextConnections)]));
 
     const generatedIds = new Set(nextComponents
-        .filter(component => component.provenance?.kind === 'generated' && eligibleIds.has(component.provenance.ownerId))
+        .filter(component => component.provenance?.kind === 'generated' && eligibleIds.has(component.provenance.ownerId) &&
+            !eligible.some(owner => owner.keepHelpers?.includes(component.id)))
         .map(component => component.id));
     nextComponents = nextComponents.filter(component => !generatedIds.has(component.id));
     nextConnections = nextConnections.filter(connection =>
@@ -220,10 +244,19 @@ export function planAutoWire({
         !generatedIds.has(connection.to.componentId ?? connection.to.instanceId));
     for (const component of eligible) {
         const definition = getComponentDef(component.componentId);
-        nextConnections = nextConnections.filter(connection => !touches(connection, component.id, new Set(Object.keys(definition.autoWire))));
+        const open = new Set(openPins(component).map(([pinId]) => pinId));
+        // A helper that stays keeps its link to the part, never its old board pin.
+        const planned = new Set(Object.keys(definition.autoWire).flatMap(pinId => ['source', 'direct',
+            ...(component.keepHelpers?.length ? [] : ['load'])].map(suffix => connectionId(component.id, pinId, suffix))));
+        nextConnections = nextConnections.filter(connection =>
+            !planned.has(connection.id) && !touches(connection, component.id, open));
     }
 
-    const states = initialControllerState(controllers, nextConnections);
+    const states = initialControllerState(controllers, nextConnections, reservedPins);
+    for (const component of eligible) for (const hint of Object.values(component.pinHints || {})) {
+        const state = states.get(hint.controllerId);
+        if (state) (state.hinted ||= new Set()).add(hint.boardPin);
+    }
     const orderedEligible = [...eligible].sort((a, b) =>
         Number(Boolean(preservedOwners.get(b.id))) - Number(Boolean(preservedOwners.get(a.id))) ||
         componentConstraintRank(b) - componentConstraintRank(a) || stableCompare(a.id, b.id));
@@ -254,11 +287,22 @@ export function planAutoWire({
         if (!plannedComponent || !plan) continue;
         plannedComponent.controllerId = plan.controller.id;
         const definition = getComponentDef(component.componentId);
-        for (const { pinId, type, boardPin } of plan.assignments) {
-            if (addLedResistors && definition.needsResistor && [PIN.DIGITAL, PIN.PWM, PIN.SIGNAL].includes(type)) {
+        for (const { pinId, type, boardPin, fresh } of plan.assignments) {
+            if (fresh && [PIN.DIGITAL, PIN.PWM, PIN.ANALOG].includes(type)) freshPins.push({
+                componentId: component.id, pinId, type, controllerId: plan.controller.id, boardPin,
+                avoidPins: definition.avoidPins || [],
+            });
+            const series = component.seriesParts?.[pinId];
+            if (series && (addLedResistors || series.joined)) {
+                // The student's own resistor does the job of a generated one.
+                nextConnections.push(
+                    { id: connectionId(component.id, pinId, 'source'), from: endpoint(plan.controller.id, boardPin), to: endpoint(series.componentId, series.farPin), generated: true },
+                    { id: connectionId(component.id, pinId, 'load'), from: endpoint(series.componentId, series.nearPin), to: endpoint(component.id, pinId), generated: true },
+                );
+            } else if (addLedResistors && definition.needsResistor && [PIN.DIGITAL, PIN.PWM, PIN.SIGNAL].includes(type)) {
                 // One resistor per driven leg: an RGB LED gets three.
                 const firstId = `generated-resistor:${component.id}`;
-                const resistorId = addedComponents.includes(firstId) ? `${firstId}:${pinId}` : firstId;
+                const resistorId = nextComponents.some(item => item.id === firstId) ? `${firstId}:${pinId}` : firstId;
                 const ledColor = canonicalLedColor(component.properties?.color);
                 const supplyVoltage = getComponentDef(plan.controller.componentId)?.autoWirePins?.logicVoltage || 5;
                 const resistorValue = recommendedLedResistorOhms(ledColor, supplyVoltage);
@@ -283,5 +327,5 @@ export function planAutoWire({
         }
     }
     return { status: 'success', components: nextComponents, connections: nextConnections,
-        diagnostics, addedComponents, controllerAssignments };
+        diagnostics, addedComponents, controllerAssignments, freshPins };
 }

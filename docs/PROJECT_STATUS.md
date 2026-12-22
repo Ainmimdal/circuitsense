@@ -88,9 +88,10 @@ The **legacy schema-v2 engine** (`src/store.js`, `src/services/*`, `src/componen
 
 ### Automation
 
-- **Auto Wire** (`autoWirePhysicalStore`) reuses the metadata-driven `planAutoWire` planner: compatible and nearest-header pin assignment (pins with serial, boot-strap or input-only constraints only when nothing else is free), a supply rail inside the part's voltage range when that is safe for the board's logic level, shared supply nets, deterministic LED resistors, multiple controllers with stable ownership and independent pin budgets. On breadboards it collapses fixed copper and adds only the missing jumpers on unique free sockets. It never moves parts, and a failed scope leaves the project unchanged.
-- **Auto Layout** (`autoLayoutPhysicalStore`) runs Auto Wire, arranges components (direct scenes via `direct-layout-v2.js`, breadboard scenes as rigid board clusters with header affinity, one cluster per controller), then routes, all as one undo step. Free components stay outside board bodies; only a generated series resistor may be mounted beside its mounted owner.
-- **Clean** and **Reset wires** both return every wire to automatic routing; Clean waits for the routing worker to settle. Routes are orthogonal, scored for length, bends, crossings, obstacles and fan-out, and treat unrelated breadboard bodies as keepouts.
+- **Auto Wire** (`autoWirePhysicalStore`) reuses the metadata-driven `planAutoWire` planner: compatible and nearest-header pin assignment (pins with serial, boot-strap or input-only constraints only when nothing else is free), a supply rail inside the part's voltage range when that is safe for the board's logic level, shared supply nets, deterministic LED resistors, multiple controllers with stable ownership and independent pin budgets. On breadboards it collapses fixed copper and adds only the missing jumpers on unique free sockets, choosing holes that give short jumpers clear of the parts. It first reads what the student already built (`src/physical/existing-wiring.js`): finished connections are left alone, a resistor that is already there is used, and board pins from an earlier run are kept. Resistors it adds are plugged in beside their part. It never moves parts, and a failed scope leaves the project unchanged.
+- **Auto Layout** (`autoLayoutPhysicalStore`) runs Auto Wire, arranges components (direct scenes via `direct-layout-v2.js`, breadboard scenes as board clusters with header affinity, one cluster per controller), then routes, all as one undo step. Parts plugged into a breadboard are rearranged too (`src/physical/breadboard-layout.js`): it tries a few tidy arrangements, wires and routes each, and keeps the easiest to read. A tidy hand-built circuit, such as a finished lesson, keeps its holes, and a second press changes nothing. Free components stay outside board bodies.
+- **Clean** and **Reset wires** both return every wire to automatic routing; Clean waits for the routing worker to settle. Routes are scored for length, bends, crossings, obstacles, fan-out and lying along a row of holes, and treat unrelated breadboard bodies as keepouts. In Ortho they bend at right angles; in Free they run straight, going round parts only where needed. Switching reshapes automatic wires at once.
+- **New parts** from the library, the AI assistant or a goal build go to the right of the parts already in the breadboard, with room for an LED's resistor. Loose modules go to the first clear place beside the board instead of on top of the Arduino.
 - All six built-in MCUs (Uno, Mega, Nano, ESP32 DevKit v1, Franzininho, Nano RP2040 Connect) have Auto Wire pin profiles.
 
 ### Validation
@@ -131,7 +132,7 @@ The in-app custom component builder (`src/components/component-builder-modal.js`
 | Command | Owns | Must preserve |
 | --- | --- | --- |
 | Auto Wire | Logical pin/net assignment and required helper generation | All component/board positions and existing valid mounted footprints |
-| Auto Layout | Auto Wire, unlocked component/board placement, and routing | Unrelated manual intent |
+| Auto Layout | Auto Wire, component/board placement including parts in the breadboard, and routing | The circuit itself, tidy hand-built arrangements, wires the student drew |
 | Clean | Route geometry only | Components, nets, pin assignments, holes, colors and board topology |
 | Validation | Read-only findings | Every circuit and editor state layer |
 

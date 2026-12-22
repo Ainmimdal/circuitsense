@@ -919,7 +919,7 @@ class CircuitApp extends LitElement {
         return html`
           <button class="toolbar-btn btn-toggle ${this._manualWireMode === 'orthogonal' ? 'active' : ''}"
             aria-pressed=${this._manualWireMode === 'orthogonal'} @click=${this._toggleManualWireMode}
-            title="Manual wire mode: ${this._manualWireMode === 'orthogonal' ? 'Orthogonal' : 'Freestyle'}">
+            title="Wire shape: ${this._manualWireMode === 'orthogonal' ? 'right angles' : 'straight lines'}">
             <span class="icon">${faIcon(this._manualWireMode === 'orthogonal' ? 'ortho' : 'free')}</span>
             ${this._manualWireMode === 'orthogonal' ? 'Ortho' : 'Free'}
           </button>

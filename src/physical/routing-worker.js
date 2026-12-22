@@ -1,9 +1,9 @@
 import { computeRoutingJob } from './routing-worker-core.js';
 
 self.addEventListener('message', event => {
-    const { id, project, footprints } = event.data || {};
+    const { id, project, footprints, wireMode } = event.data || {};
     try {
-        self.postMessage({ id, routes: computeRoutingJob({ project, footprints }) });
+        self.postMessage({ id, routes: computeRoutingJob({ project, footprints, wireMode }) });
     } catch (error) {
         self.postMessage({
             id,

@@ -1,5 +1,6 @@
 import { getComponentDef } from '../component-library.js';
 import { getSurfaceDefinition, holeWorldPosition } from './breadboard.js';
+import { getFootprintDefinition } from './footprints.js';
 import { ConnectivityResolver, UnionFind } from './connectivity.js';
 import { connectionRefKey, componentPinRef, resolveConnectionWorldPoint, surfaceHoleRef } from './model.js';
 import { buildBreadboardHoleStates, HOLE_OCCUPANCY } from './placement.js';
@@ -63,6 +64,16 @@ function intendedNets(connections) {
     }));
 }
 
+/** The student's own link in a net their wires join completely, so nothing has to be added to it. */
+function handLinkOf(net) {
+    const links = net.connections.filter(connection => connection.hand);
+    if (!links.length) return null;
+    const graph = new UnionFind();
+    for (const link of links) graph.union(connectionRefKey(logicalRef(link.from)), connectionRefKey(logicalRef(link.to)));
+    const root = graph.find(connectionRefKey(logicalRef(links[0].from)));
+    return net.refs.every(ref => graph.find(connectionRefKey(ref)) === root) ? links[0] : null;
+}
+
 function freeGroupHoles(project, node, holeStates, reserved) {
     const surface = project.surfaces.find(item => item.id === node.surfaceId);
     const definition = getSurfaceDefinition(surface);
@@ -101,19 +112,27 @@ function elbowRoute(from, corner, to) {
     return same(corner, from) || same(corner, to) ? [from, to] : [from, corner, to];
 }
 
-function bestEndpointPair(project, left, right, holeStates, reserved, obstacles) {
+// A jumper may pass close to a part, but one that goes over it, or into a hole
+// underneath it, is worth a longer way round.
+const JUMPER_BODY_MARGIN = .4;
+const JUMPER_WEIGHTS = Object.freeze({ length: 1, bend: 8, crossing: 12, obstacle: 60, crowding: 14, awkwardFanout: 8 });
+
+function jumperElbows(from, to) {
+    return [{ x: from.x, y: to.y }, { x: to.x, y: from.y }].map(corner => elbowRoute(from, corner, to));
+}
+
+function jumperScore(from, to, obstacles, existingRoutes = []) {
+    return Math.min(...jumperElbows(from, to).map(route =>
+        scoreRoute(route, { obstacles, existingRoutes, weights: JUMPER_WEIGHTS }).score));
+}
+
+function bestEndpointPair(project, left, right, holeStates, reserved, obstacles, existingRoutes = []) {
     const leftOptions = endpointOptions(project, left, holeStates, reserved);
     const rightOptions = endpointOptions(project, right, holeStates, reserved);
     let best = null;
     for (const from of leftOptions) for (const to of rightOptions) {
         if (from.key === to.key) continue;
-        const route = elbowRoute(from.point, { x: from.point.x, y: to.point.y }, to.point);
-        const alternate = elbowRoute(from.point, { x: to.point.x, y: from.point.y }, to.point);
-        const routeScore = Math.min(
-            scoreRoute(route, { obstacles }).score,
-            scoreRoute(alternate, { obstacles }).score,
-        );
-        const score = routeScore + Number(!from.direct) * .05 + Number(!to.direct) * .05;
+        const score = jumperScore(from.point, to.point, obstacles, existingRoutes) + Number(!from.direct) * .05 + Number(!to.direct) * .05;
         if (!best || score < best.score || (score === best.score && `${from.key}:${to.key}` < `${best.from.key}:${best.to.key}`)) {
             best = { from, to, score };
         }
@@ -121,9 +140,19 @@ function bestEndpointPair(project, left, right, holeStates, reserved, obstacles)
     return best;
 }
 
+/** The pin itself plus the legs joined to it inside a plugged-in part, such as the far side of a button. */
+function joinedLegs(project, ref) {
+    const component = project.components.find(item => item.id === ref.componentId);
+    if (component?.placement?.type !== 'surface') return [ref];
+    const internal = getFootprintDefinition(component.footprintId)?.internalNets;
+    const groups = internal?.length ? internal.map(net => net.pins) : getComponentDef(component.definitionId)?.pinGroups || [];
+    const legs = groups.find(pins => pins.includes(ref.pinId));
+    return legs ? legs.map(pinId => componentPinRef(ref.componentId, pinId)) : [ref];
+}
+
 function initialIslands(project, net, baseConnectivity, railNodes = []) {
     const physical = new Map();
-    for (const ref of net.refs) {
+    for (const ref of net.refs.flatMap(item => joinedLegs(project, item))) {
         const node = physicalNode(project, ref);
         if (!physical.has(node.key)) physical.set(node.key, node);
     }
@@ -197,7 +226,7 @@ function eligibleRailGroups(project, surface, definition, polarity, net, baseCon
  * per board (the one closest to the parts overall), and on split boards the
  * nearest segment of that row.
  */
-function assignSupplyRails(project, net, polarity, islands, baseConnectivity, holeStates, reserved, claimed, netIdByKey) {
+function assignSupplyRails(project, net, polarity, islands, baseConnectivity, holeStates, reserved, claimed, netIdByKey, obstacles) {
     const assignments = new Map();
     const bySurface = new Map();
     for (const island of islands) {
@@ -219,15 +248,14 @@ function assignSupplyRails(project, net, polarity, islands, baseConnectivity, ho
         const groups = eligibleRailGroups(project, surface, definition, polarity, net, baseConnectivity, claimed, netIdByKey)
             .map(group => ({
                 ...group,
-                holes: freeGroupHoles(project, { surfaceId, electricalGroup: group.electricalGroup }, holeStates, reserved)
-                    .map(option => definition.getHole(option.ref.holeId)),
+                holes: freeGroupHoles(project, { surfaceId, electricalGroup: group.electricalGroup }, holeStates, reserved),
             }))
             .filter(group => group.holes.length);
         if (!groups.length) continue;
-        const reach = (member, group) => Math.min(...member.mounted.flatMap(node => {
-            const mountedHole = definition.getHole(node.mountedHoleId);
-            return group.holes.map(hole => distance(hole, mountedHole));
-        }));
+        // How good the best jumper from this part to that rail would be.
+        const reach = (member, group) => Math.min(Infinity, ...member.mounted.flatMap(node =>
+            freeGroupHoles(project, node, holeStates, reserved).flatMap(from =>
+                group.holes.map(hole => jumperScore(from.point, hole.point, obstacles)))));
         const rows = [...new Set(groups.map(group => group.rail))].map(rail => {
             const rowGroups = groups.filter(group => group.rail === rail);
             const picks = members.map(member => rowGroups
@@ -236,7 +264,7 @@ function assignSupplyRails(project, net, polarity, islands, baseConnectivity, ho
             // The controller's feeder wire counts too, so a board above the
             // Arduino is fed on its bottom rail rather than across the parts.
             const feederReach = feeders.length ? Math.min(...feeders.flatMap(point => rowGroups.flatMap(group =>
-                group.holes.map(hole => distance(point, holeWorldPosition(surface, hole.id)))))) : 0;
+                group.holes.map(hole => distance(point, hole.point))))) : 0;
             // A rail the user already wired to this net is the one to keep using.
             const fed = rowGroups.some(group => net.refs.some(ref => baseConnectivity.areConnected(ref,
                 surfaceHoleRef(surfaceId, definition.getGroupHoles(group.electricalGroup)[0]))));
@@ -280,14 +308,18 @@ export function realizeAutoWireConnections(project, connections, colorForConnect
     const generatedWireIds = project.wires.filter(wire => wire.properties?.generated).map(wire => wire.id);
     const holeStates = buildBreadboardHoleStates(project, { excludeWireIds: generatedWireIds });
     const reserved = new Set();
-    const obstacles = componentRoutingObstacles(project);
+    const obstacles = componentRoutingObstacles(project, { margin: JUMPER_BODY_MARGIN });
     const realized = [];
+    const routes = [];
     const diagnostics = [];
     const nets = intendedNets(connections);
     const claimedRails = new Map();
     const netIdByKey = new Map(nets.flatMap(net => net.refs.map(ref => [connectionRefKey(ref), net.id])));
 
-    for (const net of nets) {
+    // Signals first: a supply jumper has a whole rail of holes to choose from
+    // and can keep clear of them.
+    const ordered = [...nets].sort((a, b) => Number(Boolean(supplyPolarity(project, a))) - Number(Boolean(supplyPolarity(project, b))));
+    for (const net of ordered) {
         const hasMountedPin = net.refs.some(ref => mountedGroup(project, ref));
         if (!hasMountedPin) {
             for (const connection of net.connections) {
@@ -306,6 +338,10 @@ export function realizeAutoWireConnections(project, connections, colorForConnect
             continue;
         }
 
+        // A net the student wired keeps its own wires and colour, even when the
+        // parts moved and the wires had to be plugged in again.
+        const byHand = handLinkOf(net);
+        const spareIds = byHand ? [...byHand.wireIds] : [];
         const polarity = supplyPolarity(project, net);
         let islands = initialIslands(project, net, baseConnectivity);
         let wireIndex = 0;
@@ -314,12 +350,19 @@ export function realizeAutoWireConnections(project, connections, colorForConnect
                 if (!endpoint.direct) reserved.add(endpoint.key);
             }
             wireIndex++;
-            realized.push(connectionRecord(
+            routes.push(jumperElbows(pair.from.point, pair.to.point)
+                .map(route => ({ route, score: scoreRoute(route, { obstacles, existingRoutes: routes, weights: JUMPER_WEIGHTS }).score }))
+                .sort((a, b) => a.score - b.score)[0].route);
+            const handColor = net.connections.find(connection => connection.color)?.color;
+            const record = connectionRecord(
                 `breadboard-wire:${net.id}:${wireIndex}`,
                 pair,
                 net,
-                colorForConnection(net.connections[0], realized.length),
-            ));
+                handColor || colorForConnection(net.connections[0], realized.length),
+            );
+            realized.push(byHand
+                ? { ...record, id: spareIds.shift() || `hand-wire:${net.id}:${wireIndex}`, properties: {} }
+                : record);
             const merged = {
                 key: `${islands[left].key}+${islands[right].key}`,
                 nodes: [...islands[left].nodes, ...islands[right].nodes],
@@ -333,7 +376,7 @@ export function realizeAutoWireConnections(project, connections, colorForConnect
             // takes a short jumper to the nearest + or - rail, and the
             // controller feeds that rail, instead of daisy-chaining strips.
             const assignments = assignSupplyRails(project, net, polarity,
-                islands, baseConnectivity, holeStates, reserved, claimedRails, netIdByKey);
+                islands, baseConnectivity, holeStates, reserved, claimedRails, netIdByKey, obstacles);
             const railNodes = [...new Map([...assignments.values()].map(node => [node.key, node])).values()];
             if (railNodes.length) {
                 const stripIslands = islands.filter(island => assignments.has(island.key));
@@ -346,7 +389,7 @@ export function realizeAutoWireConnections(project, connections, colorForConnect
                     const pair = bestEndpointPair(project,
                         { nodes: islands[left].nodes.filter(node => !node.rail) },
                         { nodes: [target] },
-                        holeStates, reserved, obstacles);
+                        holeStates, reserved, obstacles, routes);
                     if (pair) pushWire(pair, left, right);
                 }
             }
@@ -355,7 +398,7 @@ export function realizeAutoWireConnections(project, connections, colorForConnect
         while (islands.length > 1) {
             let best = null;
             for (let left = 0; left < islands.length; left++) for (let right = left + 1; right < islands.length; right++) {
-                const pair = bestEndpointPair(project, islands[left], islands[right], holeStates, reserved, obstacles);
+                const pair = bestEndpointPair(project, islands[left], islands[right], holeStates, reserved, obstacles, routes);
                 if (!pair) continue;
                 if (!best || pair.score < best.pair.score) best = { left, right, pair };
             }
@@ -372,7 +415,7 @@ export function realizeAutoWireConnections(project, connections, colorForConnect
         wires: diagnostics.length ? [] : realized,
         preservedWires,
         diagnostics,
-        intent: connections.map(connection => ({
+        intent: nets.flatMap(net => (handLinkOf(net) ? [] : net.connections)).map(connection => ({
             id: connection.id,
             from: logicalRef(connection.from),
             to: logicalRef(connection.to),

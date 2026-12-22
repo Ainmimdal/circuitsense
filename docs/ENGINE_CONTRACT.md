@@ -1,8 +1,8 @@
 # Elera Automation Engine Contract
 
 Status: normative design contract  
-Contract version: 1.1
-Last reconciled with the implementation: 2026-10-05
+Contract version: 1.2
+Last reconciled with the implementation: 2026-12-22
 
 This document defines the rules and ownership boundaries for Auto Wire, Auto Layout, Clean and Validation. It supersedes descriptive comments inside individual engine files when those comments conflict with this contract.
 
@@ -43,7 +43,7 @@ A lower priority must never be traded for a higher-priority violation. For examp
 | Logical circuit | Components, component pins, logical connections/nets, generated-helper provenance | Yes | Manual editing, validated AI `connect_pins`, Auto Wire, the Auto Wire stage of user-facing Auto Layout |
 | User constraints | Locks and explicitly retained board mount constraints | Yes | Manual placement and lock controls |
 | Physical realization | Board resources, rigid placements, contacts, terminal/rail assignments and conductors in `physicalPlan` | Derived; only explicit constraints persist | Auto Layout, or Auto Wire rebuilding around unchanged mounts |
-| Route geometry | Conductor waypoints and orthogonal mode | No | Clean, route-only operations, and the routing stage of user-facing Auto Layout |
+| Route geometry | Conductor waypoints and route mode | No | Clean, route-only operations, and the routing stage of user-facing Auto Layout |
 | View state | Pan, zoom, selection, hover and tooltips | No | Editor UI only |
 
 The DOM, SVG bounding boxes and registered Wokwi pin elements are rendering adapters. They are not the source of logical connectivity or breadboard topology. Pure planners in `src/core` and `src/physical` must be runnable without a browser.
@@ -54,7 +54,7 @@ Logical endpoints must never be rewritten into breadboard-hole endpoints. A phys
 
 | Command | Logical connections | Helper components | Component/board position | Hole and rail assignment | Waypoints | Failure behavior |
 | --- | --- | --- | --- | --- | --- | --- |
-| Auto Wire | May assign or replace in-scope generated connections | May insert deterministic required helpers | Must not move anything | Must preserve every existing valid mount; may rebuild conductors around those fixed mounts | Invalidated when connectivity changes; Clean owns optimization | No destructive partial rewrite of an endpoint that could not be reassigned |
+| Auto Wire | May assign or replace in-scope generated connections | May insert deterministic required helpers | Must not move anything | Must preserve every existing valid mount; may rebuild conductors around those fixed mounts and plug in the helpers it adds | Invalidated when connectivity changes; Clean owns optimization | No destructive partial rewrite of an endpoint that could not be reassigned |
 | Auto Layout (UI composition) | Runs Auto Wire as its logical prerequisite | May insert deterministic required helpers | May move unlocked items and board resources | May repack unlocked placements; locked placements are hard constraints | Routes the completed scene | No mutation when capacity or legality cannot be proven; offer verified alternatives |
 | Arrange Components | Must not change | Must not change | May move unlocked items and board resources | May repack unlocked placements; locked placements are hard constraints | Must preserve persisted route intent; derived display routes may refresh | Preserve the original semantic circuit if placement fails |
 | Auto Route / Clean | Must not change | Must not change | Must not change | Must not change | May replace only route geometry | Keep the previous path for an unresolved conductor and report it |
@@ -107,6 +107,9 @@ The service layer adapts editor state into planner input and commits output. It 
 - **AW-08 — Net colors.** Ground is black, power is red, conflicts are red-alert, and signal nets receive deterministic distinct palette colors. Every conductor in one logical net shares its net color.
 - **AW-09 — Controller ownership.** With multiple compatible controllers, each auto-wired component has one stable controller owner. Preserve an existing valid owner; otherwise choose deterministically by whole-component role feasibility, remaining capacity, physical distance and stable controller ID. Pin use, I2C reservations and supply domains are independent per controller. Never join controller supply domains automatically.
 - **AW-10 — Breadboard-aware realization.** Auto Wire stores component-pin netlist intent separately from physical conductors. For mounted pins it collapses fixed breadboard groups, generates only the minimum missing jumpers, reserves a distinct free socket per jumper end, and leaves all component placements unchanged. A present but unused breadboard has no effect on direct wiring.
+- **AW-11 — Finish what is there.** Auto Wire reads the student's own wires and parts first. A pin that already reaches a board pin, directly or through a resistor, is left alone; a joined or unused resistor of a sensible LED value is used instead of adding another; a board pin given in an earlier run is kept while it is still free; and two parts already joined are not given two board pins. Generated wires never replace or duplicate a hand-drawn connection.
+- **AW-12 — Helpers are plugged in.** A resistor Auto Wire adds for a part in a breadboard is mounted beside that part when a legal spot exists, and stays loose otherwise. Nothing that was already on the canvas moves.
+- **AW-13 — Short, clear jumpers.** Holes, rails and the leg used (either side of a pushbutton) are chosen by the jumper they give: length, bends, crossings and passing over part bodies, not straight-line distance alone.
 
 Pin exhaustion is not permission to delete a previously valid connection. It returns `NO_COMPATIBLE_ARDUINO_PIN` with the component, pin and required role.
 
@@ -117,11 +120,13 @@ Pin exhaustion is not permission to delete a previously valid connection. It ret
 - **AL-01 — One layout branch.** A circuit with a physical breadboard plan uses the breadboard-scene layout. A direct circuit uses the original Arduino top/bottom-row layout. The branches never run sequentially over the same scene.
 - **AL-02 — Header affinity.** Place the breadboard above or below the Uno according to the exit direction of the signal headers actually used. Align using signal conductors, not power/ground feeders.
 - **AL-03 — Direct scene.** In a non-breadboard circuit, classify components by their primary Arduino connection, keep series helpers with their owner, distribute rows without overlap and retain locked positions.
-- **AL-04 — Mounted order.** Place locked parts first, then the most constrained/largest-pin-count footprints, then use signal-header affinity and stable component IDs as tie breakers.
+- **AL-04 — Mounted arrangement.** The combined Auto Layout command may move parts that are already plugged into a breadboard, within that breadboard. Parts stand in one row in the order of the board pins they use, legs in the half that faces the controller, bodies leaning away from it, each series resistor beside its part, with an open hole for every wired leg. A few spacings and orders are wired and routed for real, and the easiest to read is kept (wire length, bends, crossings, wires over bodies, stacked or overhanging parts, modules lying on their side). A result must be the same electrical circuit with no new breadboard error. Signal pins picked in the same run may be exchanged between parts to untangle wires; pins from an earlier run may not. Stable component IDs break ties.
 - **AL-05 — Multiple-controller clusters.** Auto Layout builds one cluster per controller ownership group, lays out each cluster using its own direct or breadboard branch, then packs clusters without overlap. Explicit cross-controller nets are preserved and routed between clusters; they do not merge ownership or supply domains.
 - **AL-06 — Physical-stage topology preservation.** The independently callable Arrange Components stage changes placement only. It never invokes Auto Wire, creates or removes wires, changes endpoints or pin assignments, inserts helpers, or changes persisted route intent. The user-facing Auto Layout command may compose Auto Wire before this stage.
-- **AL-07 — Board clearance.** In a breadboard scene, every free/off-board component stays outside the breadboard body and clearance margin. Layout may move the board cluster or the free component, but it never mounts that component implicitly.
-- **AL-08 — Generated-helper mounting.** In the combined Auto Layout pipeline only, a helper generated by that same Auto Wire plan may be mounted beside an already-mounted owner when every pin has a legal free socket and body keepouts remain clear. Auto Layout prefers the compact five-hole/four-pitch horizontal resistor, tries other horizontal lead spans next, and uses the upright package only as a legal capacity fallback. Series helpers are oriented as a monotonic incoming jumper → resistor → LED → outgoing jumper chain, leaving jumper groups outside the two components instead of folding the resistor back across the LED. User-placed components are never mounted or have their package changed implicitly. Physical realization runs again after the helper mount so fixed breadboard copper suppresses redundant jumpers.
+- **AL-07 — Board clearance.** In a breadboard scene, every free/off-board component stays outside the breadboard body and clearance margin. Layout may move the board cluster or the free component, but it never mounts that component implicitly. Breadboards of one controller are placed next to each other, never on top of each other.
+- **AL-08 — Generated-helper mounting.** A helper generated by Auto Wire may be mounted beside an already-mounted owner when every pin has a legal free socket and body keepouts remain clear. Auto Layout prefers the compact five-hole/four-pitch horizontal resistor, tries other horizontal lead spans next, and uses the upright package only as a legal capacity fallback. Series helpers are oriented as a monotonic incoming jumper → resistor → LED → outgoing jumper chain, leaving jumper groups outside the two components instead of folding the resistor back across the LED. User-placed free components are never mounted implicitly. Physical realization runs again after the helper mount so fixed breadboard copper suppresses redundant jumpers.
+- **AL-09 — Leave tidy work alone.** Parts of a hand-wired circuit stay in their holes unless they are stacked, hang off the board, face away from the controller, or another arrangement is much easier to read. When a hand-wired part does move, its wires are plugged in again as the student's own, with the same IDs and colour. A circuit that is already about as tidy as the best arrangement found is not moved, so running the command twice changes nothing.
+- **AL-10 — Room for new parts.** A part added from the library, by the AI assistant or by a goal build goes to the right of the parts already in the breadboard, on unused strips, with room for the resistor an LED will need. A loose module goes to the first clear place beside the breadboard, never on top of a board.
 
 ### Breadboard electrical model
 
@@ -155,15 +160,16 @@ After hard constraints pass, placement is compared lexicographically:
 
 ## Clean and routing rules
 
-- **CL-01 — Geometry only.** Clean may alter `waypoints` and orthogonal route mode. It cannot add/delete wires, change endpoints, nets, colors, jumper types, positions, rotations, mount holes or board topology.
+- **CL-01 — Geometry only.** Clean may alter `waypoints` and route mode. It cannot add/delete wires, change endpoints, nets, colors, jumper types, positions, rotations, mount holes or board topology.
 - **CL-02 — Pin escape.** A wire leaves a non-breadboard header perpendicular to the header edge far enough to clear its component before turning. Source and destination components are excluded from middle-route obstacles.
 - **CL-03 — Fanout.** Adjacent header wires receive distinct lanes before obstacle routing. Clean must not stack multiple segments on the same lane merely because that path is shortest.
-- **CL-04 — Obstacle safety.** Middle segments are orthogonal and must avoid inflated component bounds. A path crossing a body is invalid, not merely expensive.
+- **CL-04 — Obstacle safety.** Middle segments are orthogonal (in Free mode, straight at any angle, see `CL-10`) and must avoid inflated component bounds. A path crossing a body is invalid, not merely expensive.
 - **CL-05 — Breadboard-local routing.** A conductor whose endpoints are holes on the same board stays inside that board, tries a direct segment first, avoids mounted bodies and then chooses the shortest candidate with the fewest points.
 - **CL-06 — Global route cost.** Among valid routes, minimize Manhattan length plus bend cost and a strong near-overlap penalty. Stable net and endpoint order makes the result deterministic.
 - **CL-07 — Failure isolation.** Failure to resolve one conductor's pins preserves its previous path, routes other conductors and reports the failed conductor ID.
 - **CL-08 — Existing nets only.** Route-only operations consume the current semantic wires and may change route intent/derived paths only. They cannot create, delete, merge, split, or retarget a net.
 - **CL-09 — Surface keepout.** Automatic routes treat a breadboard body as a hard obstacle unless the wire has a physical endpoint on that breadboard. Merely having a breadboard in the scene never permits unrelated direct wires to cross it.
+- **CL-10 — Ortho or Free.** Automatic routes follow the toolbar's Ortho/Free switch. In Ortho they bend at right angles. In Free each runs straight from end to end when nothing is in the way, otherwise straight between the corners that keep it clear of parts. Switching reshapes automatic wires at once and leaves hand-shaped wires alone.
 
 Routing order is signal, I2C, power, then ground. This lets visually important signal lanes claim simple corridors first while rail-based supply wiring remains local.
 
@@ -231,12 +237,17 @@ The rows between the markers are parsed by `test/engine-contract.test.js`. Rule 
 | `AW-08` | Each net has one wire colour: ground black, power red, up to twelve signal nets distinct | `src/physical/automation.js` | `test/engine-rules.test.js` |
 | `AW-09` | Components keep stable controller ownership and independent controller budgets | `src/core/auto-wire-planner.js`, `src/physical/automation.js` | `test/auto-wire-planner.test.js`, `test/physical-automation.test.js` |
 | `AW-10` | Mounted nets collapse fixed groups and reserve only required jumper holes | `src/physical/breadboard-auto-wire.js`, `src/physical/automation.js` | `test/physical-core.test.js`, `test/physical-automation.test.js` |
+| `AW-11` | Auto Wire finishes a half-built circuit with the parts and wires that are there | `src/physical/existing-wiring.js`, `src/core/auto-wire-planner.js` | `test/breadboard-arrange.test.js` |
+| `AW-12` | Resistors added by Auto Wire are plugged in beside their part | `src/physical/automation.js` | `test/breadboard-arrange.test.js`, `test/physical-automation.test.js` |
 | `AL-01` | Direct and breadboard scenes use separate layout branches | `src/physical/automation.js`, `src/physical/direct-layout-v2.js` | `test/physical-automation.test.js` |
 | `AL-02` | Placement follows active header affinity | `src/physical/automation.js` | `test/physical-automation.test.js` |
+| `AL-04` | Auto Layout arranges plugged-in parts into a tidy row without changing the circuit | `src/physical/breadboard-layout.js`, `src/physical/automation.js` | `test/breadboard-arrange.test.js` |
 | `AL-05` | Multiple controllers use independently laid-out non-overlapping clusters | `src/physical/automation.js` | `test/physical-automation.test.js` |
 | `AL-06` | The physical-only arrangement stage preserves semantic wires and route intent | `src/physical/automation.js`, `src/ai/tools.js` | `test/physical-automation.test.js`, `test/ai-agent.test.js` |
-| `AL-07` | Free components remain clear of owned breadboard bodies | `src/physical/automation.js` | `test/physical-automation.test.js` |
+| `AL-07` | Free components and breadboards remain clear of each other | `src/physical/automation.js` | `test/physical-automation.test.js`, `test/breadboard-arrange.test.js` |
 | `AL-08` | Combined Auto Layout may legally mount only its generated helper and then re-realize connectivity | `src/physical/automation.js`, `src/physical/breadboard-auto-wire.js` | `test/physical-automation.test.js` |
+| `AL-09` | Tidy hand-built circuits keep their holes, and moved hand wires stay the student's own | `src/physical/automation.js`, `src/physical/breadboard-layout.js` | `test/breadboard-arrange.test.js` |
+| `AL-10` | New parts get room and never land on a board | `src/physical/breadboard-layout.js`, `src/components/circuit-canvas.js` | `test/breadboard-arrange.test.js` |
 | `BB-01` | One canonical board registry models terminal, trench and rail topology | `src/core/breadboard-topology.js`, `src/core/board-registry.js` | `test/board-registry.test.js`, `test/physical-core.test.js` |
 | `BB-02` | Leads and jumper endpoints have exclusive holes | `src/physical/placement.js` | `test/physical-core.test.js` |
 | `BB-04` | Same-strip connectivity suppresses drawn jumpers | `src/physical/breadboard-auto-wire.js` | `test/physical-core.test.js`, `test/physical-automation.test.js` |
@@ -247,6 +258,7 @@ The rows between the markers are parsed by `test/engine-contract.test.js`. Rule 
 | `CL-03` | Header wires fan into distinct lanes | `src/physical/routing.js` | `test/physical-automation.test.js` |
 | `CL-08` | Route-only operations preserve existing semantic nets | `src/ai/tools.js`, `src/physical/routing.js` | `test/ai-agent.test.js`, `test/physical-interaction.test.js` |
 | `CL-09` | Unrelated automatic wires route around breadboard bodies | `src/physical/routing.js` | `test/physical-core.test.js` |
+| `CL-10` | Automatic wires follow the Ortho/Free switch | `src/physical/routing.js`, `src/physical/circuit-store.js` | `test/breadboard-arrange.test.js` |
 | `VAL-01` | Validation is read-only | `src/physical/validation.js` | `test/engine-rules.test.js` |
 | `VAL-04` | Logical checks report shorts, current, voltage, coil-driver, LED polarity/current, pin capability, serial, duplicate-pin, supply and floating-pin findings on the live project | `src/physical/electrical-validation.js`, `src/physical/validation.js` | `test/physical-electrical-validation.test.js` |
 | `VAL-05` | Breadboard legality produces validation findings | `src/physical/validation.js` | `test/physical-core.test.js`, `test/physical-electrical-validation.test.js` |
@@ -263,7 +275,7 @@ These are not accepted exceptions. They are visible work items. Removing a row r
 | --- | --- | --- |
 | `GAP-07` | Browser acceptance is manual; pointer, zoom and final rendered geometry are not in automated CI. | Add browser fixtures for the primary mixed circuit and interaction rollback. |
 | `GAP-10` | Live Auto Layout (`src/physical/automation.js`) fails when a scene does not fit the current breadboard; proven capacity alternatives (add a board, replace with a larger one) existed only in the removed schema-v2 planner. | `CAP-02`: offer only alternatives proven by a complete legal plan, from the live engine. |
-| `GAP-11` | The schema-v2 engine was removed (2026-10-11) because the app no longer loaded it. These rules were proven only there and have no live regression evidence yet: `AL-04` (constrained footprints first), `BB-05` (one rail feeder, unique branches), `BB-07` (jumper gender), `CAP-01` and `CAP-02` (proven capacity and recovery alternatives), `CL-05` (breadboard-local jumper routes) and `INT-01` (click cannot move parts). | Implement each rule in `src/physical/` with a regression test and restore its registry row. |
+| `GAP-11` | The schema-v2 engine was removed (2026-10-11) because the app no longer loaded it. These rules were proven only there and have no live regression evidence yet: `BB-05` (one rail feeder, unique branches), `BB-07` (jumper gender), `CAP-01` and `CAP-02` (proven capacity and recovery alternatives), `CL-05` (breadboard-local jumper routes) and `INT-01` (click cannot move parts). | Implement each rule in `src/physical/` with a regression test and restore its registry row. |
 
 ## Change protocol
 
@@ -278,6 +290,10 @@ Every engine change must follow this sequence:
 7. Run `npm test`, `npm run build` and `git diff --check`. Run the primary browser fixture for changes affecting geometry or interaction.
 
 A rule may be changed only with an explicit design decision, updated tests and a contract-version note. A rule must not be deleted merely to make a regression pass.
+
+### Version notes
+
+- **1.2 (2026-12-22).** After user testing, Auto Layout arranges parts plugged into the breadboard instead of only moving the board (`AL-04` rewritten, `AL-09` added). Auto Wire reuses the student's own parts and wires and plugs in the resistors it adds (`AW-11` to `AW-13`, `AL-08` widened). New parts get room (`AL-10`) and automatic wires follow the Ortho/Free switch (`CL-10`).
 
 ## Primary acceptance fixture
 
