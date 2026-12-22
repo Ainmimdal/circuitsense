@@ -9,13 +9,13 @@ import {
 } from '../core/pin-capabilities.js';
 import { arrangePhysicalStore, autoWirePhysicalStore, routePhysicalStore } from '../physical/automation.js';
 import { getSurfaceDefinition, holeWorldPosition } from '../physical/breadboard.js';
+import { newPartMount } from '../physical/breadboard-layout.js';
 import { ConnectivityResolver } from '../physical/connectivity.js';
 import { defaultFootprintForComponent, getFootprintDefinition } from '../physical/footprints.js';
 import { createComponentInstance } from '../physical/model.js';
 import {
     BreadboardSnapSolver,
     buildBreadboardHoleStates,
-    firstIsolatedMount,
     freeHoleInPinStrip,
     HOLE_OCCUPANCY,
 } from '../physical/placement.js';
@@ -156,8 +156,9 @@ function mountIsolated(project, component) {
     if (getFootprintDefinition(component.footprintId)?.placementMode !== 'breadboard-rigid') return false;
     for (const surface of project.surfaces || []) {
         if (!getSurfaceDefinition(surface)) continue;
-        const candidate = firstIsolatedMount(project, component, surface);
+        const candidate = newPartMount(project, component, surface);
         if (!candidate) continue;
+        component.footprintId = candidate.footprintId || component.footprintId;
         component.placement = {
             type: 'surface',
             surfaceId: candidate.surfaceId,

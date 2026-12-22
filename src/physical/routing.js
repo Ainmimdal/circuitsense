@@ -14,7 +14,11 @@ const CROSSING_PENALTY = 12;
 const PARALLEL_LANE_PENALTY = 18;
 const PARALLEL_LENGTH_PENALTY = 0.6;
 const BUS_CORRIDOR_SWITCH_PENALTY = 48;
+// A wire lying along a row of holes looks plugged into all of them.
+const HOLE_ROW_LENGTH_PENALTY = 1.5;
+const HOLE_ROW_CLEARANCE = .9;
 const MAX_GRAPH_NODES = 2600;
+const MAX_CROWDED_GRAPH_NODES = 12000;
 const HEADER_ALIGNMENT_TOLERANCE = 1;
 
 const DEFAULT_WEIGHTS = Object.freeze({
@@ -285,6 +289,28 @@ function supplyBusKey(project, wire) {
     return `${controllerRef?.componentId || 'shared'}:${kind}:${side || 'shared'}`;
 }
 
+/** The hole rows of every upright breadboard, and the clear lanes beside them. */
+function breadboardRows(project) {
+    return (project.surfaces || []).flatMap(surface => {
+        const definition = getSurfaceDefinition(surface);
+        if (!definition || normalizeDegrees(surface.transform?.rotation || 0) !== 0) return [];
+        const { x, y } = surface.transform;
+        const rows = [...new Set(definition.holes.map(hole => hole.y))].sort((a, b) => a - b);
+        const lanes = rows.slice(1).flatMap((row, index) => (row - rows[index] > definition.pitch * 1.5
+            ? [y + (row + rows[index]) / 2] : []));
+        return [{
+            surfaceId: surface.id, left: x, right: x + definition.width, rows: rows.map(row => y + row),
+            lanes: [...lanes, y - CORRIDOR_GAP, y + definition.height + CORRIDOR_GAP],
+        }];
+    });
+}
+
+function holeRowLength(a, b, boards) {
+    if (Math.abs(a.y - b.y) > 1e-6) return 0;
+    return boards.reduce((total, board) => total + (board.rows.some(row => Math.abs(row - a.y) < HOLE_ROW_CLEARANCE)
+        ? rangeOverlap(a.x, b.x, board.left, board.right) : 0), 0);
+}
+
 function routingSnapshot(project) {
     const componentObstacles = componentRoutingObstacles(project);
     const obstacles = [...componentObstacles, ...surfaceRoutingObstacles(project)];
@@ -328,6 +354,7 @@ function routingSnapshot(project) {
     }
     return {
         obstacles,
+        boards: breadboardRows(project),
         obstacleFor: ref => ref?.type === 'component-pin' ? obstacleByComponentId.get(ref.componentId) : null,
         pointFor,
         directionFor,
@@ -372,6 +399,21 @@ function classifyWire(wire) {
     return NET_ORDER.signal;
 }
 
+const insideRect = (rect, point) => point.x > rect.left && point.x < rect.right && point.y > rect.top && point.y < rect.bottom;
+
+/**
+ * A hole right beside a part lies inside that part's clearance, which would
+ * leave the wire no legal way in. Such a wire may pass closer to the part, and
+ * a hole underneath the part itself is reached over the part.
+ */
+function reachableObstacle(obstacle, holes) {
+    if (obstacle.kind === 'surface' || !holes.some(point => insideRect(obstacle, point))) return obstacle;
+    const trim = COMPONENT_MARGIN - .4;
+    const close = { ...obstacle, left: obstacle.left + trim, right: obstacle.right - trim,
+        top: obstacle.top + trim, bottom: obstacle.bottom - trim };
+    return holes.some(point => insideRect(close, point)) ? null : close;
+}
+
 function routeContext(project, wire, snapshot = routingSnapshot(project)) {
     const from = snapshot.pointFor(wire.from), to = snapshot.pointFor(wire.to);
     if (!from || !to) return null;
@@ -392,9 +434,12 @@ function routeContext(project, wire, snapshot = routingSnapshot(project)) {
             ? { direction: 'v', coordinate: controllerEscape.x }
             : null;
     const endpointSurfaceIds = new Set([surfaceIdForRef(project, wire.from), surfaceIdForRef(project, wire.to)].filter(Boolean));
-    const obstacles = snapshot.obstacles.filter(obstacle =>
-        obstacle.kind !== 'surface' || !endpointSurfaceIds.has(obstacle.surfaceId));
-    return { wire, from, to, obstacles, fromDirection, toDirection,
+    const holes = [[wire.from, from], [wire.to, to]].filter(([ref]) => ref?.type === 'surface-hole').map(([, point]) => point);
+    const obstacles = snapshot.obstacles
+        .filter(obstacle => obstacle.kind !== 'surface' || !endpointSurfaceIds.has(obstacle.surfaceId))
+        .map(obstacle => reachableObstacle(obstacle, holes)).filter(Boolean);
+    const boards = snapshot.boards.filter(board => endpointSurfaceIds.has(board.surfaceId));
+    return { wire, from, to, obstacles, boards, fromDirection, toDirection,
         escape1, escape2, netType: classifyWire(wire), busKey, busLane, controllerIndex };
 }
 
@@ -418,7 +463,7 @@ function pathClearForContext(points, context) {
     }));
 }
 
-function pathCost(points, usedSegments, busKey = null, preferredBusLane = null) {
+function pathCost(points, usedSegments, busKey = null, preferredBusLane = null, boards = []) {
     let cost = Math.max(0, points.length - 2) * TURN_PENALTY;
     const reservedBusLane = preferredBusLane || (busKey
         ? usedSegments.find(segment => segment.busKey === busKey && segment.busLane)?.busLane
@@ -447,6 +492,7 @@ function pathCost(points, usedSegments, busKey = null, preferredBusLane = null) 
         // Existing copper on the same supply domain is the preferred trunk;
         // charge only for the new branch length added by this conductor.
         cost += Math.max(0, length - reusableBusLength);
+        if (boards.length) cost += holeRowLength(segment.a, segment.b, boards) * HOLE_ROW_LENGTH_PENALTY;
     }
     return cost;
 }
@@ -462,6 +508,7 @@ function gridValues(context, usedSegments) {
         addRounded(xs, obstacle.left - CORRIDOR_GAP); addRounded(xs, obstacle.right + CORRIDOR_GAP);
         addRounded(ys, obstacle.top - CORRIDOR_GAP); addRounded(ys, obstacle.bottom + CORRIDOR_GAP);
     }
+    for (const board of context.boards || []) for (const lane of board.lanes) addRounded(ys, lane);
     for (const segment of usedSegments) {
         if (segmentDirection(segment.a, segment.b) === 'h') {
             addRounded(ys, segment.a.y - WIRE_SEPARATION); addRounded(ys, segment.a.y + WIRE_SEPARATION);
@@ -634,8 +681,14 @@ function fallbackPath(context, usedSegments) {
 function findOrthogonalPath(context, usedRoutes) {
     const usedSegments = usedRoutes.flatMap(route => routeSegments(route.points || route)
         .map(segment => ({ ...segment, busKey: route.busKey || null, busLane: route.busLane || null })));
-    const { xs, ys } = gridValues(context, usedSegments);
-    if (xs.length * ys.length > MAX_GRAPH_NODES) return fallbackPath(context, usedSegments);
+    let { xs, ys } = gridValues(context, usedSegments);
+    if (xs.length * ys.length > MAX_GRAPH_NODES) {
+        // Too crowded for a lane beside every other wire: keep the lanes round
+        // the parts, so the wire still finds its way instead of cutting across one.
+        const plain = gridValues(context, []);
+        if (xs.length * ys.length > MAX_CROWDED_GRAPH_NODES) ({ xs, ys } = plain);
+        if (xs.length * ys.length > MAX_CROWDED_GRAPH_NODES) return fallbackPath(context, usedSegments);
+    }
     const nodes = new Map();
     for (const x of xs) for (const y of ys) nodes.set(pointKey({ x, y }), { x, y });
     const start = context.escape1, end = context.escape2;
@@ -670,7 +723,7 @@ function findOrthogonalPath(context, usedRoutes) {
             const bend = currentDirection !== 'n' && currentDirection !== direction ? TURN_PENALTY : 0;
             const nextState = stateKey(next, direction);
             const tentative = (gScore.get(currentState) ?? Infinity) +
-                pathCost([current, next], usedSegments, context.busKey, context.busLane) + bend;
+                pathCost([current, next], usedSegments, context.busKey, context.busLane, context.boards) + bend;
             if (tentative >= (gScore.get(nextState) ?? Infinity)) continue;
             cameFrom.set(nextState, currentState); gScore.set(nextState, tentative);
             const nextScore = tentative + segmentLength(next, end);
@@ -836,7 +889,53 @@ function routedContext(context, usedRoutes) {
     return finalizeAutomaticRoute([context.from, context.escape1, ...middle.slice(1, -1), context.escape2, context.to], context);
 }
 
-export function routeWire(project, wire, { existingRoutes = [] } = {}) {
+/** Whether a line at any angle passes through a box. */
+function lineCrossesRect(a, b, rect) {
+    let enter = 0, leave = 1;
+    for (const [from, delta, low, high] of [[a.x, b.x - a.x, rect.left, rect.right], [a.y, b.y - a.y, rect.top, rect.bottom]]) {
+        if (Math.abs(delta) < 1e-9) {
+            if (from <= low || from >= high) return false;
+            continue;
+        }
+        const first = (low - from) / delta, second = (high - from) / delta;
+        enter = Math.max(enter, Math.min(first, second));
+        leave = Math.min(leave, Math.max(first, second));
+    }
+    return leave - enter > 1e-6;
+}
+
+/**
+ * Pull a right-angle route tight, the way a real jumper lies: straight from end
+ * to end when nothing is in the way, otherwise straight between the corners
+ * that keep it clear of the parts.
+ */
+function straightenRoute(points, context) {
+    const last = points.length - 1;
+    // A header pin sits inside its board's own clearance, so the line may start
+    // or end there, as long as it leaves the same way the right-angle route does.
+    const leaves = [segmentLength(points[0], points[1]), segmentLength(points[last - 1], points[last])];
+    const clear = (from, to) => {
+        const a = points[from], b = points[to], length = segmentLength(a, b);
+        const skip = [from === 0 && context.fromDirection ? leaves[0] * 1.5 : 0, to === last && context.toDirection ? leaves[1] * 1.5 : 0];
+        if (skip[0] + skip[1] >= length) return to === from + 1;
+        const at = part => ({ x: a.x + (b.x - a.x) * part, y: a.y + (b.y - a.y) * part });
+        const start = at(skip[0] / length), end = at(1 - skip[1] / length);
+        return !context.obstacles.some(obstacle => lineCrossesRect(start, end, obstacle));
+    };
+    const pulled = [points[0]];
+    for (let index = 0; index < last;) {
+        let next = last;
+        while (next > index + 1 && !clear(index, next)) next--;
+        pulled.push(points[next]);
+        index = next;
+    }
+    return pulled;
+}
+
+const shapedRoute = (points, context, wireMode) => (wireMode === 'freestyle' && context.wire.route?.mode !== 'manual' &&
+    points?.length > 2 ? straightenRoute(points, context) : points);
+
+export function routeWire(project, wire, { existingRoutes = [], wireMode = 'orthogonal' } = {}) {
     const snapshot = routingSnapshot(project);
     const context = routeContext(project, wire, snapshot);
     const routed = existingRoutes.map(route => Array.isArray(route)
@@ -847,10 +946,11 @@ export function routeWire(project, wire, { existingRoutes = [] } = {}) {
                 busKey: route.busKey ?? existingContext?.busKey ?? null,
                 busLane: route.busLane ?? existingContext?.busLane ?? null };
         })());
-    return context ? routedContext(context, routed) : null;
+    return context ? shapedRoute(routedContext(context, routed), context, wireMode) : null;
 }
 
-export function routeAllWires(project) {
+/** Route every wire. In freestyle, automatic wires run straight between their corners instead of at right angles. */
+export function routeAllWires(project, { wireMode = 'orthogonal' } = {}) {
     const routes = new Map(), usedRoutes = [];
     const snapshot = routingSnapshot(project);
     const contexts = (project.wires || []).map((wire, index) => ({ context: routeContext(project, wire, snapshot), index }))
@@ -860,7 +960,7 @@ export function routeAllWires(project) {
             Math.min(a.context.from.y, a.context.to.y) - Math.min(b.context.from.y, b.context.to.y) || a.index - b.index);
     for (const { context } of contexts) {
         const points = routedContext(context, usedRoutes);
-        routes.set(context.wire.id, points);
+        routes.set(context.wire.id, shapedRoute(points, context, wireMode));
         usedRoutes.push({ points, busKey: context.busKey, busLane: context.busLane });
     }
     return routes;

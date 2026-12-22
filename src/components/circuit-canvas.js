@@ -11,7 +11,7 @@ import { getResistorPackageVisual } from './resistor-variant-elements.js';
 import { PhysicalCircuitStore, physicalCircuitStore } from '../physical/circuit-store.js';
 import { InteractionController } from '../editor/interaction-controller.js';
 import { pickHole } from '../editor/hole-picking.js';
-import { firstIsolatedMount } from '../physical/placement.js';
+import { clearFreePosition, newPartMount } from '../physical/breadboard-layout.js';
 import { normalizeSelectionRect, rectsIntersect, routeIntersectsRect } from '../editor/selection.js';
 import { addComponentCommand, addSurfaceCommand, deleteSelectionCommand, deleteSurfaceCommand, mountComponentCommand, moveSelectionCommand, rotateFreeComponentCommand, setComponentPropertyCommand } from '../physical/commands.js';
 import { createComponentInstance, componentPinRef, componentWorldTransform, resolveConnectionWorldPoint, surfaceHoleRef } from '../physical/model.js';
@@ -2971,13 +2971,11 @@ class CircuitCanvas extends LitElement {
             return;
         }
         const board = this.store.project.surfaces.find(surface => getSurfaceDefinition(surface));
-        const offset = this.store.project.components.filter(item => item.placement?.type === 'free').length * 5;
-        const fallback = board
-            ? { x: board.transform.x + getSurfaceDefinition(board).width + 10 + offset, y: board.transform.y + 12 + offset }
+        const start = board
+            ? { x: board.transform.x + getSurfaceDefinition(board).width + 10, y: board.transform.y + 12 }
             : { x: 35, y: 25 };
-        const component = createComponentInstance({
-            id: this.store.newComponentId(), definitionId, footprintId: footprint.id, x: fallback.x, y: fallback.y,
-        });
+        const component = createComponentInstance({ id: this.store.newComponentId(), definitionId, footprintId: footprint.id, ...start });
+        Object.assign(component.placement.position, clearFreePosition(this.store.project, component, start));
         this.store.execute(addComponentCommand(component));
         if (footprint.placementMode !== 'breadboard-rigid') {
             this._selectComponent(component.id);
@@ -2989,7 +2987,7 @@ class CircuitCanvas extends LitElement {
         // Only use strips that are still empty, so a quick-added part is never
         // connected to an earlier part through shared breadboard copper.
         const placed = this.store.project.components.find(item => item.id === component.id);
-        const candidate = board ? firstIsolatedMount(this.store.project, placed, board, this.interaction.solver) : null;
+        const candidate = board ? newPartMount(this.store.project, placed, board, this.interaction.solver) : null;
         if (candidate) this.store.execute(mountComponentCommand(component.id, candidate));
         const mounted = this.store.project.components.find(item => item.id === component.id)?.placement.type === 'surface';
         this._selectComponent(component.id);

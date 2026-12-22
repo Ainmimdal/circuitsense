@@ -67,8 +67,10 @@ test('Auto Wire preserves mounting and realizes mounted nets through unique free
     assert.equal(new Set(mountedWireEnds.map(ref => `${ref.surfaceId}:${ref.holeId}`)).size, mountedWireEnds.length);
     assert.ok(store.project.wires.every(wire => ![wire.from, wire.to].some(ref =>
         ref.type === 'component-pin' && ref.componentId === led.id)));
-    assert.equal(store.project.components.find(item => item.definitionId === 'resistor').placement.type, 'free',
-        'Auto Wire may add a helper but must not mount it automatically');
+    const resistor = store.project.components.find(item => item.definitionId === 'resistor');
+    const strip = holeId => getSurfaceDefinition(surface).getHole(holeId).electricalGroup;
+    assert.equal(resistor.placement.type, 'surface', 'AW-12: the resistor Auto Wire adds is plugged in, not left loose');
+    assert.equal(strip(resistor.placement.bindings['2']), strip(led.placement.bindings.A), 'beside the LED leg it protects');
 
     const once = structuredClone(store.project.wires);
     assert.equal(autoWirePhysicalStore(store).status, 'success');
@@ -79,12 +81,12 @@ test('combined Auto Layout mounts its generated LED resistor and removes the sam
     const surface = createHalfBreadboardSurface();
     const uno = createComponentInstance({ id: 'uno-layout-helper', definitionId: 'arduino-uno',
         footprintId: defaultFootprintForComponent('arduino-uno').id, x: 140, y: 20 });
-    const led = createComponentInstance({ id: 'blue-mounted-led', definitionId: 'led',
+    const added = createComponentInstance({ id: 'blue-mounted-led', definitionId: 'led',
         footprintId: defaultFootprintForComponent('led').id, x: 0, y: 0,
         properties: { color: '#2563eb' } });
-    led.placement = { type: 'surface', surfaceId: surface.id, rotation: 0, bindings: { C: 'C10', A: 'C11' } };
+    added.placement = { type: 'surface', surfaceId: surface.id, rotation: 0, bindings: { C: 'C10', A: 'C11' } };
     const store = new PhysicalCircuitStore({ load: false, routingWorker: null });
-    store.importProject(createPhysicalProject({ surfaces: [surface], components: [uno, led] }));
+    store.importProject(createPhysicalProject({ surfaces: [surface], components: [uno, added] }));
 
     const result = autoLayoutPhysicalStore(store);
     assert.equal(result.status, 'success');
@@ -96,6 +98,8 @@ test('combined Auto Layout mounts its generated LED resistor and removes the sam
         'Auto Layout should use exactly five hole positions (four pitch intervals) while it fits legally');
 
     const definition = getSurfaceDefinition(store.project.surfaces[0]);
+    // Auto Layout may move the LED as well, so read where it ended up.
+    const led = store.project.components.find(component => component.definitionId === 'led');
     const ledGroup = definition.getHole(led.placement.bindings.A).electricalGroup;
     const resistorOutputGroup = definition.getHole(resistor.placement.bindings['2']).electricalGroup;
     assert.equal(resistorOutputGroup, ledGroup, 'fixed strip copper must complete the resistor-to-LED connection');
@@ -147,11 +151,11 @@ test('user-facing Auto Layout keeps the full Auto Wire, arrange, and route workf
     const store = new PhysicalCircuitStore({ load: false });
     const arduino = addArduino(store);
     const chip = store.project.components.find(component => component.footprintId === 'dip8-300mil');
-    const bindings = structuredClone(chip.placement.bindings);
     const result = autoLayoutPhysicalStore(store);
     assert.equal(result.status, 'success');
     assert.equal(result.wireResult.status, 'success');
-    assert.deepEqual(store.project.components.find(component => component.id === chip.id).placement.bindings, bindings);
+    const placedChip = store.project.components.find(component => component.id === chip.id);
+    assert.equal(placedChip.placement.type, 'surface', 'a part in the breadboard stays in the breadboard');
     assert.ok(store.project.components.some(component => component.properties?.provenance?.kind === 'generated'));
     assert.ok(store.project.wires.some(wire => [wire.from, wire.to].some(ref => ref.componentId === arduino.id)));
     const positionedArduino = store.project.components.find(component => component.id === arduino.id);

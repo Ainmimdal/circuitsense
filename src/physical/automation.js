@@ -1,4 +1,4 @@
-import { getComponentDef } from '../component-library.js';
+import { getComponentDef, PIN } from '../component-library.js';
 import { planAutoWire } from '../core/auto-wire-planner.js';
 import { loadEditorPreferences } from '../core/editor-preferences.js';
 import { applyTransform, normalizeDegrees, rotatePoint } from './geometry.js';
@@ -7,8 +7,12 @@ import { defaultFootprintForComponent, footprintsForComponent, getFootprintDefin
 import { getSurfaceDefinition, holeWorldPosition } from './breadboard.js';
 import { BreadboardSnapSolver } from './placement.js';
 import { layoutDirectClusterV2 } from './direct-layout-v2.js';
-import { pinExitDirection, ROUTING_COMPONENT_MARGIN, ROUTING_WIRE_SEPARATION } from './routing.js';
+import {
+    componentRoutingObstacles, pinExitDirection, routeAllWires, ROUTING_COMPONENT_MARGIN, ROUTING_WIRE_SEPARATION,
+} from './routing.js';
 import { realizeAutoWireConnections } from './breadboard-auto-wire.js';
+import { approachX, arrangeBreadboardParts, boardAlignment, circuitSignature, componentPinNets } from './breadboard-layout.js';
+import { readExistingWiring } from './existing-wiring.js';
 import { validatePhysicalProject } from './validation.js';
 import { SIGNAL_WIRE_COLORS } from './wire-colors.js';
 
@@ -47,10 +51,11 @@ function componentConnections(project) {
         }));
 }
 
-function plannerComponents(project) {
+function plannerComponents(project, wiring) {
     return project.components.map(component => {
         const transform = componentWorldTransform(project, component);
         return {
+            ...wiring.get(component.id),
             id: component.id,
             componentId: component.definitionId,
             controllerId: component.properties?.controllerId || component.properties?.provenance?.controllerId,
@@ -84,8 +89,10 @@ function buildAutoWirePlan(project, componentIds = null, preferences = loadEdito
         const definition = getComponentDef(component.definitionId);
         return (!componentIds || componentIds.includes(component.id)) && definition?.autoWire && !definition.isBoard;
     });
+    const existing = readExistingWiring(project);
     const result = planAutoWire({
-        components: plannerComponents(project),
+        components: plannerComponents(project, existing.wiring),
+        reservedPins: existing.reservedPins,
         connections: componentConnections(project),
         componentIds,
         addLedResistors: preferences.autoWireLedResistors,
@@ -106,6 +113,7 @@ function applyAutoWireResult(project, result) {
         if (planned.controllerId) component.properties.controllerId = planned.controllerId;
         if (planned.properties) Object.assign(component.properties, planned.properties);
     }
+    const alreadyThere = new Set(project.components.map(component => component.id));
 
     for (const planned of result.components) {
         if (project.components.some(component => component.id === planned.id)) continue;
@@ -125,25 +133,44 @@ function applyAutoWireResult(project, result) {
         }));
     }
 
+    // A resistor Auto Wire adds for a part in the breadboard is plugged in beside
+    // it, instead of being left loose on top. Nothing that was there moves.
+    project.properties ||= {};
+    const previousIntent = project.properties.netlistIntent;
+    project.properties.netlistIntent = result.connections.map(connection => ({
+        id: connection.id,
+        from: componentPinRef(connection.from.componentId, connection.from.pinId),
+        to: componentPinRef(connection.to.componentId, connection.to.pinId),
+    }));
+    for (const helper of project.components.filter(component => !alreadyThere.has(component.id))) {
+        mountGeneratedHelper(project, helper);
+    }
+    project.properties.netlistIntent = previousIntent;
+
     const realization = realizeAutoWireConnections(project, result.connections, colorForConnection);
     if (realization.status !== 'success') return realization;
-    project.properties ||= {};
     project.properties.netlistIntent = realization.intent;
     project.wires = [...realization.preservedWires, ...realization.wires];
     return realization;
+}
+
+/** Breadboard mistakes that are in `next` and were not there before. */
+function introducedBreadboardErrors(project, next) {
+    const previousErrors = new Set(validatePhysicalProject(project).errors.map(item => item.id));
+    const postconditionIds = /^(?:occupied:|invalid-placement:|invalid-wire-hole:|incomplete-net:|breadboard-net-conflict:)/;
+    return validatePhysicalProject(next).errors
+        .filter(item => postconditionIds.test(item.id) && !previousErrors.has(item.id))
+        .map(item => ({ code: 'breadboard-postcondition-failed', issueId: item.id }));
 }
 
 function preparedAutoWireProject(project, result) {
     const prepared = structuredClone(project);
     const realization = applyAutoWireResult(prepared, result);
     if (realization.status === 'success') {
-        const previousErrors = new Set(validatePhysicalProject(project).errors.map(item => item.id));
-        const postconditionIds = /^(?:occupied:|invalid-placement:|invalid-wire-hole:|incomplete-net:|breadboard-net-conflict:)/;
-        const introduced = validatePhysicalProject(prepared).errors
-            .filter(item => postconditionIds.test(item.id) && !previousErrors.has(item.id));
+        const introduced = introducedBreadboardErrors(project, prepared);
         if (introduced.length) {
             return { prepared, realization: { status: 'failure', wires: [], preservedWires: project.wires,
-                intent: [], diagnostics: introduced.map(item => ({ code: 'breadboard-postcondition-failed', issueId: item.id })) } };
+                intent: [], diagnostics: introduced } };
         }
     }
     return { prepared, realization };
@@ -343,6 +370,14 @@ function buildOwnership(project, controllers) {
 function surfaceOwnership(project, ownership) {
     const result = new Map();
     for (const surface of project.surfaces) {
+        // An Arduino Nano plugged into a breadboard moves with that breadboard.
+        const seated = project.components.filter(component => isController(component) &&
+            component.placement?.type === 'surface' && component.placement.surfaceId === surface.id)
+            .sort((a, b) => stableCompare(a.id, b.id))[0];
+        if (seated) {
+            result.set(surface.id, seated.id);
+            continue;
+        }
         const counts = new Map();
         for (const component of project.components.filter(item => item.placement?.type === 'surface' && item.placement.surfaceId === surface.id)) {
             const owner = ownership.get(component.id);
@@ -629,7 +664,18 @@ function mountGeneratedHelperBesideOwner(project, controller, surface, owner, li
     return true;
 }
 
-function placeOwnedSurface(project, controller, surface, ownership, { mountGeneratedHelpers = false } = {}) {
+/** Plug a generated helper in beside the mounted part it belongs to. */
+function mountGeneratedHelper(project, helper) {
+    const { ownerId, controllerId } = helper.properties?.provenance || {};
+    const owner = project.components.find(component => component.id === ownerId);
+    const controller = project.components.find(component => component.id === controllerId);
+    const surface = project.surfaces.find(item => item.id === owner?.placement?.surfaceId);
+    if (!controller || !surface) return false;
+    const link = controllerConnections(project, controller, owner).find(item => item.helper?.id === helper.id);
+    return mountGeneratedHelperBesideOwner(project, controller, surface, owner, link);
+}
+
+function placeOwnedSurface(project, controller, surface, ownership, { mountGeneratedHelpers = false, facing = null, nets = null } = {}) {
     const definition = getSurfaceDefinition(surface);
     if (!definition) return;
     const mountedOwners = project.components.filter(component => component.placement?.type === 'surface' &&
@@ -641,6 +687,7 @@ function placeOwnedSurface(project, controller, surface, ownership, { mountGener
     const count = direction => directions.filter(item => item === direction).length;
     let direction = ['up', 'down', 'left', 'right'].sort((a, b) => count(b) - count(a))[0] || 'up';
     if (direction === 'left' || direction === 'right') direction = 'up';
+    if (facing) direction = facing;
     const controllerBounds = componentBounds(project, controller);
     surface.transform = { ...surface.transform, rotation: 0 };
     const xCandidates = [];
@@ -649,12 +696,13 @@ function placeOwnedSurface(project, controller, surface, ownership, { mountGener
         const local = localSurfacePoint(project, surface, link.ownerRef);
         if (controllerPoint && local) xCandidates.push(controllerPoint.x - local.x);
     }
-    const x = median(xCandidates) ?? (controllerBounds.left + controllerBounds.right - definition.width) / 2;
+    const aligned = nets && boardAlignment(project, surface, controller, direction === 'up' ? 'down' : 'up', nets);
+    const x = aligned ?? median(xCandidates) ?? (controllerBounds.left + controllerBounds.right - definition.width) / 2;
     const y = direction === 'up'
         ? controllerBounds.top - BOARD_GAP - definition.height
         : controllerBounds.bottom + BOARD_GAP;
     surface.transform = { x, y, rotation: 0 };
-    for (const { owner, link } of links) {
+    for (const { owner } of links) for (const link of controllerConnections(project, controller, owner)) {
         const mounted = mountGeneratedHelpers && mountGeneratedHelperBesideOwner(project, controller, surface, owner, link);
         if (!mounted) placeHelper(project, controller, owner, link, direction);
     }
@@ -770,7 +818,45 @@ function translateCluster(project, componentIds, surfaces, dx, dy) {
     }
 }
 
-function layoutProject(project, { mountGeneratedHelpers = false } = {}) {
+/** Loose modules in a column on the right, upright, where their labels stay readable. */
+function placeOwnersBeside(project, controller, members, surfaces) {
+    const owners = members.filter(component => component.placement?.type === 'free' &&
+        component.properties?.provenance?.kind !== 'generated');
+    const boards = surfaces.map(surface => ({ ...surface.transform, definition: getSurfaceDefinition(surface) })).filter(item => item.definition);
+    const controllerBounds = componentBounds(project, controller);
+    const left = Math.max(controllerBounds.right, ...boards.map(board => board.x + board.definition.width)) + ROW_GAP;
+    let top = Math.min(controllerBounds.top, ...boards.map(board => board.y));
+    const signalX = owner => {
+        const refs = controllerConnections(project, controller, owner).map(item => item.controllerRef).filter(ref => !isPowerPin(ref.pinId));
+        const down = refs.some(ref => pinExitDirection(project, ref) === 'down');
+        return refs.length ? (down ? 1e4 : 0) - resolveConnectionWorldPoint(project, refs[0]).x : 2e4;
+    };
+    for (const owner of owners.sort((a, b) => signalX(a) - signalX(b) || stableCompare(a.id, b.id))) {
+        const rotations = getFootprintDefinition(owner.footprintId)?.validRotations || [0];
+        setFreePosition(owner, 0, 0, rotations.includes(0) ? 0 : rotations[0]);
+        const bounds = componentBounds(project, owner);
+        setFreePosition(owner, left - bounds.left, top - bounds.top);
+        top += boundsSize(bounds).height + COMPONENT_GAP;
+    }
+}
+
+function surfaceBounds(surface) {
+    const definition = getSurfaceDefinition(surface);
+    const { x, y } = surface.transform;
+    return definition ? { left: x, top: y, right: x + definition.width, bottom: y + definition.height } : null;
+}
+
+/** A second breadboard for the same Arduino goes behind the first instead of on top of it. */
+function stackSurface(project, controller, surface, placed) {
+    const above = surface.transform.y < componentBounds(project, controller).top;
+    for (const other of placed.map(surfaceBounds).filter(Boolean)) {
+        const own = surfaceBounds(surface);
+        if (!own || !rectanglesOverlap(own, other)) continue;
+        surface.transform.y = above ? other.top - COMPONENT_GAP - (own.bottom - own.top) : other.bottom + COMPONENT_GAP;
+    }
+}
+
+function layoutProject(project, { mountGeneratedHelpers = false, facing = null, nets = null, modules = 'pins' } = {}) {
     const controllers = project.components.filter(isController).sort((a, b) => stableCompare(a.id, b.id));
     if (!controllers.length) return { clusters: [] };
     const ownership = buildOwnership(project, controllers);
@@ -783,8 +869,12 @@ function layoutProject(project, { mountGeneratedHelpers = false } = {}) {
         setFreePosition(controller, 0, 80);
         const members = project.components.filter(component => !isController(component) && ownership.get(component.id) === controller.id);
         const surfaces = project.surfaces.filter(surface => surfaceOwners.get(surface.id) === controller.id);
-        for (const surface of surfaces) placeOwnedSurface(project, controller, surface, ownership, { mountGeneratedHelpers });
-        placeDirectOwners(project, controller, members);
+        surfaces.forEach((surface, index) => {
+            placeOwnedSurface(project, controller, surface, ownership, { mountGeneratedHelpers, facing, nets });
+            stackSurface(project, controller, surface, surfaces.slice(0, index));
+        });
+        if (modules === 'beside' && surfaces.length) placeOwnersBeside(project, controller, members, surfaces);
+        else placeDirectOwners(project, controller, members);
         separateFreeComponentsFromSurfaces(project, members, surfaces);
         const directReport = surfaces.length ? null : layoutDirectClusterV2(
             project,
@@ -800,6 +890,15 @@ function layoutProject(project, { mountGeneratedHelpers = false } = {}) {
         const after = clusterBounds(project, componentIds, surfaces);
         cursorX = after.right + CLUSTER_GAP;
         reports.push({ controllerId: controller.id, mode: surfaces.length ? 'breadboard' : 'direct-v2', ...directReport });
+    }
+    // Beside a breadboard in use, an empty spare one goes underneath, out of the way.
+    const spare = !surfaceOwners.size ? [] : project.surfaces.filter(surface => !surfaceOwners.has(surface.id) && getSurfaceDefinition(surface));
+    for (const surface of spare) {
+        const others = project.surfaces.filter(item => item !== surface);
+        const taken = [...project.components.filter(component => component.placement?.type === 'free')
+            .map(component => componentBounds(project, component)), ...others.map(surfaceBounds).filter(Boolean)];
+        if (!taken.some(bounds => rectanglesOverlap(surfaceBounds(surface), bounds, COMPONENT_GAP))) continue;
+        surface.transform.y = Math.max(...taken.map(bounds => bounds.bottom)) + BOARD_GAP;
     }
     return { clusters: reports };
 }
@@ -890,46 +989,245 @@ export function routePhysicalStore(store) {
     return { status: 'success', routedWireIds };
 }
 
+// Moving parts has to be worth it: a tidy circuit the student built is left as
+// it is. Parts on top of each other or hanging off the board are not tidy.
+const HAND_WIRED_BENEFIT = .7;
+const WORTH_MOVING = 1.1;
+const LOOSE_RESISTOR_COST = 60;
+const UNTIDY_PARTS_COST = 15;
+
+/** How hard a finished circuit is to read: long, bent, crossing wires and stacked parts cost most. */
+function readingCost(project) {
+    const routes = [...routeAllWires(project)].map(([id, points]) => ({ wire: project.wires.find(wire => wire.id === id), points }));
+    const bodies = componentRoutingObstacles(project, { margin: 0 });
+    const segments = routes.map(({ points }) => points.slice(1).map((point, index) => ({ a: points[index], b: point })));
+    const box = ({ a, b }, by = 0) => ({ left: Math.min(a.x, b.x) - by, right: Math.max(a.x, b.x) + by,
+        top: Math.min(a.y, b.y) - by, bottom: Math.max(a.y, b.y) + by });
+    let cost = 0;
+    routes.forEach(({ wire }, index) => {
+        const ends = new Set([wire?.from?.componentId, wire?.to?.componentId]);
+        cost += 10 + Math.max(0, segments[index].length - 1) * 8;
+        for (const segment of segments[index]) {
+            cost += Math.hypot(segment.a.x - segment.b.x, segment.a.y - segment.b.y);
+            cost += bodies.filter(body => !ends.has(body.id) && rectanglesOverlap(box(segment), body, -.2)).length * 25;
+        }
+        for (let other = index + 1; other < routes.length; other++) for (const a of segments[index]) for (const b of segments[other]) {
+            const vertical = Math.abs(a.a.x - a.b.x) < 1e-6;
+            const shared = vertical === Math.abs(b.a.x - b.b.x) < 1e-6;
+            const first = box(a), second = box(b);
+            if (!shared) cost += rectanglesOverlap(first, second, -1e-6) ? 14 : 0;
+            else {
+                const apart = vertical ? Math.abs(a.a.x - b.a.x) : Math.abs(a.a.y - b.a.y);
+                const along = vertical ? Math.min(first.bottom, second.bottom) - Math.max(first.top, second.top)
+                    : Math.min(first.right, second.right) - Math.max(first.left, second.left);
+                if (apart < .9 && along > 0) cost += 6 + along * 1.5;
+            }
+        }
+    });
+    // Text on a module that lies on its side is hard to read.
+    for (const component of project.components) {
+        if (component.placement?.type === 'free' && component.definitionId !== 'resistor' &&
+            normalizeDegrees(component.placement.rotation || 0) !== 0) {
+            cost += getComponentDef(component.definitionId)?.readsUpright ? 1000 : 30;
+        }
+    }
+    const wireCost = cost;
+    for (let index = 0; index < bodies.length; index++) for (const other of bodies.slice(index + 1)) {
+        const width = Math.min(bodies[index].right, other.right) - Math.max(bodies[index].left, other.left);
+        const height = Math.min(bodies[index].bottom, other.bottom) - Math.max(bodies[index].top, other.top);
+        if (width > .3 && height > .3 && width * height > 12) cost += 20 + width * height * 2;
+    }
+    // A part hanging over the edge of its breadboard looks misplaced.
+    for (const component of project.components.filter(item => item.placement?.type === 'surface')) {
+        const surface = project.surfaces.find(item => item.id === component.placement.surfaceId);
+        const definition = getSurfaceDefinition(surface);
+        const body = bodies.find(item => item.id === component.id);
+        if (!definition || !body || surface.transform.rotation) continue;
+        cost += 4 * (Math.max(0, surface.transform.x - body.left) + Math.max(0, body.right - surface.transform.x - definition.width) +
+            Math.max(0, surface.transform.y - body.top) + Math.max(0, body.bottom - surface.transform.y - definition.height));
+    }
+    const plugged = project.components.some(component => component.placement?.type === 'surface');
+    const loose = project.components.filter(component => component.placement?.type === 'free' && component.definitionId === 'resistor');
+    cost += plugged ? loose.length * LOOSE_RESISTOR_COST : 0;
+    return { total: cost, parts: cost - wireCost };
+}
+
+/** Whether every plugged-in part has a leg in the half of the breadboard nearest its Arduino. */
+function legsFaceController(project, surfaceOwners) {
+    return project.components.every(component => {
+        if (component.placement?.type !== 'surface' || isController(component)) return true;
+        const surface = project.surfaces.find(item => item.id === component.placement.surfaceId);
+        const controller = project.components.find(item => item.id === surfaceOwners.get(surface?.id));
+        const definition = getSurfaceDefinition(surface);
+        if (!definition || !controller || controller.placement?.type === 'surface') return true;
+        const bank = surface.transform.y < componentBounds(project, controller).top ? 'lower' : 'upper';
+        return Object.values(component.placement.bindings).some(holeId => definition.getHole(holeId)?.bank === bank);
+    });
+}
+
+/** Lay out and wire one candidate. Returns null or diagnostics when it is not the same, legal circuit. */
+function finishArrangement(source, candidate, connections, { facing, nets, signature, modules }) {
+    const layout = layoutProject(candidate, { mountGeneratedHelpers: true, facing, nets, modules });
+    // Mounting a generated series helper changes physical connectivity. Run
+    // realization again so same-strip copper replaces the now-redundant
+    // helper-to-owner jumper and only the remaining jumper is reserved.
+    const realization = realizeAutoWireConnections(candidate, connections, colorForConnection);
+    if (realization.status !== 'success') return { diagnostics: realization.diagnostics };
+    candidate.properties ||= {};
+    candidate.properties.netlistIntent = realization.intent;
+    candidate.wires = [...realization.preservedWires, ...realization.wires];
+    alignGeneratedGroundBusPinsToLayout(candidate);
+    const introduced = introducedBreadboardErrors(source, candidate);
+    if (introduced.length) return { diagnostics: introduced };
+    if (circuitSignature(candidate) !== signature) return { diagnostics: [{ code: 'breadboard-postcondition-failed', issueId: 'circuit-changed' }] };
+    resetAutomaticRouteIntent(candidate);
+    return { project: candidate, layout, cost: readingCost(candidate) };
+}
+
+/**
+ * Trade the board pins picked in this run so wires leave the Arduino in the
+ * same order as they reach the parts. Returns null when they already do.
+ */
+function untangleFreshPins(result, project) {
+    const swaps = new Map();
+    for (const controllerId of new Set((result.freshPins || []).map(item => item.controllerId))) {
+        const controller = project.components.find(component => component.id === controllerId);
+        const surface = project.surfaces.find(item => getSurfaceDefinition(item));
+        const bounds = componentBounds(project, controller);
+        const facing = surface && surface.transform.y > bounds.top ? 'up' : 'down';
+        const capable = getComponentDef(controller.definitionId).autoWirePins;
+        const roles = { [PIN.PWM]: 'pwm', [PIN.ANALOG]: 'analog', [PIN.DIGITAL]: 'digital' };
+        const wires = result.freshPins.filter(item => item.controllerId === controllerId).map(item => {
+            const source = result.connections.find(connection => connection.id === `generated-wire:${item.componentId}:${item.pinId}:source` ||
+                connection.id === `generated-wire:${item.componentId}:${item.pinId}:direct`);
+            const end = source.from.componentId === controllerId ? source.to : source.from;
+            return { ...item, source, x: resolveConnectionWorldPoint(project, componentPinRef(end.componentId, end.pinId))?.x ?? 0,
+                pinX: approachX(project, controller, bounds, item.boardPin, facing)?.x ?? 0 };
+        });
+        const fits = (wire, pin) => (capable[roles[wire.type]] || []).includes(pin) && !wire.avoidPins.includes(pin);
+        const trade = group => {
+            const pins = [...group].sort((a, b) => a.pinX - b.pinX || stableCompare(a.boardPin, b.boardPin)).map(item => item.boardPin);
+            const order = [...group].sort((a, b) => a.x - b.x || stableCompare(a.source.id, b.source.id));
+            if (!order.every((wire, index) => fits(wire, pins[index]))) return false;
+            order.forEach((wire, index) => { if (wire.boardPin !== pins[index]) swaps.set(wire.source.id, { controllerId, pin: pins[index] }); });
+            return true;
+        };
+        const digital = wires.filter(wire => wire.type !== PIN.ANALOG);
+        if (!trade(digital)) for (const type of [PIN.PWM, PIN.DIGITAL]) trade(digital.filter(wire => wire.type === type));
+        trade(wires.filter(wire => wire.type === PIN.ANALOG));
+    }
+    if (!swaps.size) return null;
+    return { ...result, connections: result.connections.map(connection => {
+        const swap = swaps.get(connection.id);
+        const moved = end => (swap && end.componentId === swap.controllerId ? { ...end, pinId: swap.pin } : end);
+        return swap ? { ...connection, from: moved(connection.from), to: moved(connection.to) } : connection;
+    }) };
+}
+
+/**
+ * Try the parts where they are and in a few tidy arrangements on the
+ * breadboard, wire each one, and keep the one that is easiest to read.
+ */
+function bestArrangement(source, wired, connections) {
+    const nets = componentPinNets(wired);
+    const signature = circuitSignature(wired);
+    // Loose modules go near their pins or in a column on the right, whichever reads better.
+    const hasModules = wired.components.some(component => component.placement?.type === 'free' && !isController(component) &&
+        component.properties?.provenance?.kind !== 'generated');
+    const finish = (candidate, links, facing) => {
+        const results = (hasModules && !wired.components.some(component => component.placement?.type === 'free' &&
+            component.properties?.provenance?.kind === 'generated') ? ['pins', 'beside'] : ['pins'])
+            .map(modules => finishArrangement(source, structuredClone(candidate), links, { facing, nets, signature, modules }));
+        return results.filter(result => result.project).sort((a, b) => a.cost.total - b.cost.total)[0] || results[0];
+    };
+    // The breadboard goes above the board, as in the lessons, unless everything
+    // is wired to the pins along the bottom.
+    const usesTopPins = nets.some(net => net.some(ref => isController(wired.components.find(item => item.id === ref.componentId)) &&
+        !isPowerPin(ref.pinId) && pinExitDirection(wired, ref) !== 'down'));
+    const current = finish(wired, connections, usesTopPins ? 'up' : null);
+    const controllers = wired.components.filter(isController).sort((a, b) => stableCompare(a.id, b.id));
+    const surfaceOwners = surfaceOwnership(wired, buildOwnership(wired, controllers));
+    const arrangements = [];
+    const attempt = (facing, options) => {
+        const candidate = structuredClone(wired);
+        const links = [];
+        let moved = false;
+        for (const surface of candidate.surfaces) {
+            const controller = candidate.components.find(component => component.id === surfaceOwners.get(surface.id));
+            if (!controller) continue;
+            const rewired = arrangeBreadboardParts(candidate, surface, { controller, nets, facing: facing === 'up' ? 'down' : 'up', ...options });
+            if (!rewired) return false;
+            links.push(...rewired);
+            moved = true;
+        }
+        if (!moved) return false;
+        const result = finish(candidate, [...connections, ...links], facing);
+        if (result.project) arrangements.push(result);
+        return Boolean(result.project);
+    };
+    // Parts apart if they fit, then closer together, then as close as it takes.
+    const spacings = [{ gap: 1 }, { gap: 0 }, { gap: 0, reverse: true }, { gap: 0, tolerance: 60 }, { gap: 0, tolerance: 60, reverse: true }];
+    for (const facing of usesTopPins ? ['up'] : ['up', 'down']) for (const options of spacings) if (attempt(facing, options)) break;
+
+    const tidiest = arrangements.sort((a, b) => a.cost.total - b.cost.total)[0];
+    const tidy = current.project && current.cost.parts < UNTIDY_PARTS_COST && legsFaceController(current.project, surfaceOwners);
+    const handWired = source.wires.some(wire => !wire.properties?.generated);
+    const benefit = tidy && handWired ? HAND_WIRED_BENEFIT : 1;
+    if (!current.project) return tidiest ? { best: tidiest } : { best: null, failure: current.diagnostics };
+    return { best: tidiest && tidiest.cost.total < current.cost.total * benefit ? tidiest : current };
+}
+
+/** Auto Wire a copy of the project, arrange it and return the tidiest result, without touching the store. */
+function wiredArrangement(project, componentIds) {
+    const plan = buildAutoWirePlan(project, componentIds);
+    const wireResult = publicWireResult(plan.result, plan.eligible);
+    const failed = diagnostics => ({ failure: { ...wireResult, status: 'failure', success: 0,
+        diagnostics, errors: diagnostics.map(item => item.code) } });
+    if (plan.result.status !== 'success') return { failure: wireResult };
+    const prepared = preparedAutoWireProject(project, plan.result);
+    if (prepared.realization.status !== 'success') return failed(prepared.realization.diagnostics);
+    const arranged = bestArrangement(project, prepared.prepared, plan.result.connections);
+    let { best } = arranged;
+    if (!best) return failed(arranged.failure);
+    const untangled = untangleFreshPins(plan.result, best.project);
+    if (untangled) {
+        const again = preparedAutoWireProject(project, untangled);
+        const better = again.realization.status === 'success' &&
+            bestArrangement(project, again.prepared, untangled.connections).best;
+        if (better && better.cost.total < best.cost.total) best = better;
+    }
+    return { best, wireResult };
+}
+
+/** The project with fresh routes, when it already reads as well as the best arrangement found, else null. */
+function alreadyTidy(project, best) {
+    if (project.components.length !== best.project.components.length || project.wires.length !== best.project.wires.length ||
+        circuitSignature(project) !== circuitSignature(best.project)) return null;
+    const boards = project.surfaces.map(surfaceBounds).filter(Boolean);
+    const loose = project.components.filter(component => component.placement?.type === 'free').map(component => componentBounds(project, component));
+    if (boards.some((board, index) => boards.slice(index + 1).some(other => rectanglesOverlap(board, other)))) return null;
+    if (loose.some(bounds => boards.some(board => rectanglesOverlap(bounds, board)))) return null;
+    const kept = structuredClone(project);
+    resetAutomaticRouteIntent(kept);
+    return readingCost(kept).total <= best.cost.total * WORTH_MOVING ? kept : null;
+}
+
 /** Preserve the user-facing convenience pipeline: Auto Wire -> Layout -> Route. */
 export function autoLayoutPhysicalStore(store, { wire = true, componentIds = null } = {}) {
-    const plan = wire ? buildAutoWirePlan(store.project, componentIds) : null;
-    if (plan && plan.result.status !== 'success') return publicWireResult(plan.result, plan.eligible);
-    const prepared = plan ? preparedAutoWireProject(store.project, plan.result) : null;
-    if (prepared && prepared.realization.status !== 'success') {
-        return { ...publicWireResult(plan.result, plan.eligible), status: 'failure', success: 0,
-            diagnostics: prepared.realization.diagnostics,
-            errors: prepared.realization.diagnostics.map(item => item.code) };
+    if (!wire) {
+        const arranged = structuredClone(store.project);
+        const layout = layoutProject(arranged);
+        resetAutomaticRouteIntent(arranged);
+        store.transaction('auto-layout', project => Object.assign(project, arranged));
+        return { status: 'success', wireResult: null, layout };
     }
-    const candidate = prepared ? prepared.prepared : structuredClone(store.project);
-    const layout = layoutProject(candidate, { mountGeneratedHelpers: Boolean(plan) });
-    if (plan) {
-        // Mounting a generated series helper changes physical connectivity. Run
-        // realization again so same-strip copper replaces the now-redundant
-        // helper-to-owner jumper and only the remaining jumper is reserved.
-        const finalRealization = realizeAutoWireConnections(candidate, plan.result.connections, colorForConnection);
-        if (finalRealization.status !== 'success') {
-            return { ...publicWireResult(plan.result, plan.eligible), status: 'failure', success: 0,
-                diagnostics: finalRealization.diagnostics,
-                errors: finalRealization.diagnostics.map(item => item.code) };
-        }
-        candidate.properties ||= {};
-        candidate.properties.netlistIntent = finalRealization.intent;
-        candidate.wires = [...finalRealization.preservedWires, ...finalRealization.wires];
-        alignGeneratedGroundBusPinsToLayout(candidate);
-
-        const previousErrors = new Set(validatePhysicalProject(store.project).errors.map(item => item.id));
-        const postconditionIds = /^(?:occupied:|invalid-placement:|invalid-wire-hole:|incomplete-net:|breadboard-net-conflict:)/;
-        const introduced = validatePhysicalProject(candidate).errors
-            .filter(item => postconditionIds.test(item.id) && !previousErrors.has(item.id));
-        if (introduced.length) {
-            const diagnostics = introduced.map(item => ({
-                code: 'breadboard-postcondition-failed', issueId: item.id,
-            }));
-            return { ...publicWireResult(plan.result, plan.eligible), status: 'failure', success: 0,
-                diagnostics, errors: diagnostics.map(item => item.code) };
-        }
-    }
-    resetAutomaticRouteIntent(candidate);
-    store.transaction('auto-layout', project => Object.assign(project, candidate));
-    return { status: 'success', wireResult: plan ? publicWireResult(plan.result, plan.eligible) : null, layout };
+    const { best: first, wireResult, failure } = wiredArrangement(store.project, componentIds);
+    if (failure) return failure;
+    // Starting again from the tidy result can still find a better order.
+    const second = wiredArrangement(first.project, componentIds).best;
+    const best = second && second.cost.total < first.cost.total ? second : first;
+    // A second press of the button should not shuffle a circuit that is tidy already.
+    const result = alreadyTidy(store.project, best) || best.project;
+    store.transaction('auto-layout', project => Object.assign(project, result));
+    return { status: 'success', wireResult, layout: best.layout };
 }

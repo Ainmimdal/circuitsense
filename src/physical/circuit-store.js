@@ -53,7 +53,7 @@ export class PhysicalCircuitStore extends EventTarget {
         this.manualWireMode = load ? loadEditorPreferences().manualWireMode : 'orthogonal';
         this.manualWireSnap = true;
         this.project = load ? this.#load() : defaultProject();
-        this.routes = routeAllWires(this.project);
+        this.routes = this.#routeAll();
         this.routingWorker = routingWorker === undefined ? createRoutingWorkerClient() : routingWorker;
         this.routingInProgress = false;
         this.routingRevision = 0;
@@ -63,6 +63,11 @@ export class PhysicalCircuitStore extends EventTarget {
         this.nextComponentId = this.#nextSuffix('part');
         this.nextWireId = this.#nextSuffix('wire');
         this.nextSurfaceId = this.#nextSuffix('breadboard');
+    }
+
+    // Automatic wires take the shape the Ortho/Free switch asks for.
+    #routeAll() {
+        return routeAllWires(this.project, { wireMode: this.manualWireMode });
     }
 
     #nextSuffix(prefix) {
@@ -104,7 +109,7 @@ export class PhysicalCircuitStore extends EventTarget {
             const usedRoutes = [...nextRoutes].map(([wireId, points]) => ({ points, wire: wiresById.get(wireId) }));
             for (const wire of this.project.wires) {
                 if (!affected.has(wire.id) && nextRoutes.has(wire.id)) continue;
-                const points = routeWire(this.project, wire, { existingRoutes: usedRoutes });
+                const points = routeWire(this.project, wire, { existingRoutes: usedRoutes, wireMode: this.manualWireMode });
                 if (!points) continue;
                 nextRoutes.set(wire.id, points);
                 usedRoutes.push({ points, wire });
@@ -121,7 +126,7 @@ export class PhysicalCircuitStore extends EventTarget {
             this.#queueWorkerRouting();
             return;
         } else {
-            this.routes = routeAllWires(this.project);
+            this.routes = this.#routeAll();
         }
         if (persist) this.save();
         this.dispatchEvent(new CustomEvent('change', { detail: { project: this.project } }));
@@ -133,7 +138,7 @@ export class PhysicalCircuitStore extends EventTarget {
         const footprints = structuredClone(routingFootprintsForProject(this.project));
         this.routingInProgress = true;
         this.dispatchEvent(new CustomEvent('routing-change', { detail: { active: true, revision } }));
-        this.routingPromise = this.routingWorker.route(project, footprints)
+        this.routingPromise = this.routingWorker.route(project, footprints, this.manualWireMode)
             .then(routes => {
                 if (revision !== this.routingRevision) return this.routes;
                 this.routes = routes;
@@ -145,7 +150,7 @@ export class PhysicalCircuitStore extends EventTarget {
             .catch(error => {
                 if (revision !== this.routingRevision) return this.routes;
                 console.warn('[Elera] Worker routing failed; retrying on the main thread.', error);
-                this.routes = routeAllWires(this.project);
+                this.routes = this.#routeAll();
                 this.dispatchEvent(new CustomEvent('change', {
                     detail: { project: this.project, routesOnly: true },
                 }));
@@ -189,6 +194,8 @@ export class PhysicalCircuitStore extends EventTarget {
             for (const wire of next.wires.filter(item => rerouteWireIds.has(item.id))) {
                 const previous = this.routes.get(wire.id);
                 if (!previous?.length) continue;
+                // A straight wire simply follows its part.
+                if (this.manualWireMode === 'freestyle' && wire.route?.mode !== 'manual') continue;
                 const nextFrom = resolveConnectionWorldPoint(next, wire.from);
                 const nextTo = resolveConnectionWorldPoint(next, wire.to);
                 const fromMoved = nextFrom && Math.hypot(previous[0].x - nextFrom.x, previous[0].y - nextFrom.y) > 1e-6;
@@ -287,7 +294,7 @@ export class PhysicalCircuitStore extends EventTarget {
 
     recomputeRoutes() {
         if (this.routingWorker) return this.#queueWorkerRouting();
-        this.routes = routeAllWires(this.project);
+        this.routes = this.#routeAll();
         this.dispatchEvent(new CustomEvent('change', { detail: { project: this.project, routesOnly: true } }));
         return this.routes;
     }
@@ -316,6 +323,7 @@ export class PhysicalCircuitStore extends EventTarget {
     toggleManualWireMode() {
         this.manualWireMode = this.manualWireMode === 'orthogonal' ? 'freestyle' : 'orthogonal';
         saveEditorPreferences({ ...loadEditorPreferences(), manualWireMode: this.manualWireMode });
+        if (this.project.wires.some(wire => wire.route?.mode !== 'manual')) this.recomputeRoutes();
         this.dispatchEvent(new CustomEvent('settings-change'));
         return this.manualWireMode;
     }

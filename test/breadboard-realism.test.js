@@ -296,12 +296,14 @@ test('hovering any terminal traces its whole connection, including strips and ra
     const { store } = boardProject({ surface, components });
     autoWirePhysicalStore(store, { preferences: { autoWireLedResistors: true } });
 
-    const net = inspectNetAt(store.project, surfaceHoleRef(surface.id, 'TN20'));
+    const rail = store.project.wires.flatMap(wire => [wire.from, wire.to])
+        .map(ref => /^(TN|BN)/.exec(ref.holeId || '')?.[1]).find(Boolean);
+    const net = inspectNetAt(store.project, surfaceHoleRef(surface.id, `${rail}20`));
     assert.equal(net.connected, true);
     assert.ok(['led0', 'led1', 'led2', 'uno'].every(id => net.componentIds.includes(id)), 'ground reaches every LED and the Uno');
     assert.equal(net.componentIds.some(id => id.startsWith('generated-resistor')), false, 'series resistors are not on ground');
     const holes = new Set(net.holes.map(hole => hole.holeId));
-    assert.ok(holes.has('TN1') && holes.has('TN25'), 'the whole rail lights up');
+    assert.ok(holes.has(`${rail}1`) && holes.has(`${rail}25`), 'the whole rail lights up');
     assert.ok(holes.has('A5') && holes.has('E5'), 'the cathode strip lights up');
     assert.equal(holes.has('C6'), false, 'the anode strip is a different net');
 

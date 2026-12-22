@@ -317,7 +317,7 @@ export const componentLibrary = {
     },
 
     'lcd1602': {
-        id: 'lcd1602',
+        id: 'lcd1602', readsUpright: true,
         name: 'LCD 16\u00D72 (I2C)',
         tag: 'wokwi-lcd1602',
         category: 'output',
@@ -563,7 +563,7 @@ const defineWokwiComponent = definition => {
         autoWire: { VCC: PIN.VCC, DT: PIN.DIGITAL, SCK: PIN.DIGITAL, GND: PIN.GND },
     },
     {
-        id: 'ili9341', name: 'ILI9341 TFT', tag: 'wokwi-ili9341', category: 'output',
+        id: 'ili9341', readsUpright: true, name: 'ILI9341 TFT', tag: 'wokwi-ili9341', category: 'output',
         size: { width: 176, height: 294 }, currentDraw_mA: 50,
     },
     {
@@ -582,7 +582,7 @@ const defineWokwiComponent = definition => {
         autoWire: { CLK: PIN.DIGITAL, DT: PIN.DIGITAL, SW: PIN.DIGITAL, VCC: PIN.VCC, GND: PIN.GND },
     },
     {
-        id: 'lcd2004', name: 'LCD 20x4 (I2C)', tag: 'wokwi-lcd2004', category: 'output',
+        id: 'lcd2004', readsUpright: true, name: 'LCD 20x4 (I2C)', tag: 'wokwi-lcd2004', category: 'output',
         size: { width: 356, height: 180 }, attrs: { pins: 'i2c' }, currentDraw_mA: 30,
         supplyVoltage: { min: 4.5, max: 5.5 }, i2cAddress: 0x27,
         autoWire: { GND: PIN.GND, VCC: PIN.VCC, SDA: PIN.I2C_SDA, SCL: PIN.I2C_SCL },
@@ -670,7 +670,7 @@ const defineWokwiComponent = definition => {
         autoWire: { AOUT: PIN.ANALOG, GND: PIN.GND, VCC: PIN.VCC, DOUT: PIN.DIGITAL },
     },
     {
-        id: 'ssd1306', name: 'SSD1306 OLED', tag: 'wokwi-ssd1306', category: 'output',
+        id: 'ssd1306', readsUpright: true, name: 'SSD1306 OLED', tag: 'wokwi-ssd1306', category: 'output',
         size: { width: 150, height: 116 }, currentDraw_mA: 20, i2cAddress: 0x3c,
         autoWire: { DATA: PIN.I2C_SDA, CLK: PIN.I2C_SCL, VIN: PIN.VCC, GND: PIN.GND },
     },

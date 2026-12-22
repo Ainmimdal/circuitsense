@@ -28,7 +28,7 @@ The site is static: `npm run build` output is served by Cloudflare (`wrangler.js
 
 `src/index.js` loads `src/circuit-app.js`, which uses only the schema-4 physical engine:
 
-- `src/physical/`: project model (`model.js`, schema 4), command store with undo/redo and `localStorage` persistence (`circuit-store.js`, `commands.js`), breadboard surfaces and footprints, snap solver (`placement.js`), connectivity, Auto Wire (`automation.js`, `breadboard-auto-wire.js`), Auto Layout (`automation.js`, `direct-layout-v2.js`), routing (`routing.js`, run in a Web Worker) and validation (`validation.js`).
+- `src/physical/`: project model (`model.js`, schema 4), command store with undo/redo and `localStorage` persistence (`circuit-store.js`, `commands.js`), breadboard surfaces and footprints, snap solver (`placement.js`), connectivity, Auto Wire (`automation.js`, `breadboard-auto-wire.js`, `existing-wiring.js`), Auto Layout (`automation.js`, `breadboard-layout.js`, `direct-layout-v2.js`), routing (`routing.js`, run in a Web Worker) and validation (`validation.js`).
 - `src/components/circuit-canvas.js`: Konva workspace host; Lit owns the rest of the UI.
 - `src/core/`: renderer-independent definitions shared across the app (component geometry, part registry, breadboard topology, pin capabilities, the `planAutoWire` pin planner).
 - `src/ai/`: BYOK agent, provider transports and the tool registry that calls into `src/physical/`.
@@ -55,7 +55,7 @@ An online user test runs in December 2026 (`docs/UAT_LOGGING.md`, `docs/USER_STU
 - Keep decisions in pure modules (`src/core/`, `src/physical/`) that run under Node without a DOM; components only render and dispatch.
 - Add components through metadata in `src/component-library.js` and geometry in `src/core/component-geometry.js`, not special cases in engines.
 - Geometry is in millimetres with an exact 2.54 mm pitch. Footprints are rigid; never scale pins independently.
-- Command ownership: Auto Wire never moves parts, Auto Layout owns placement, Clean only touches routes, Validation is read-only. Each toolbar command is one undo step.
+- Command ownership: Auto Wire never moves parts, Auto Layout owns placement (including parts plugged into the breadboard), Clean only touches routes, Validation is read-only. Each toolbar command is one undo step.
 - Validation messages should be short and actionable for students (error, warning, info).
 - Match the syntax and style of the file you are editing.
 

@@ -4,7 +4,7 @@ import { createHalfBreadboardSurface } from '../physical/breadboard.js';
 import { PhysicalCircuitStore } from '../physical/circuit-store.js';
 import { defaultFootprintForComponent } from '../physical/footprints.js';
 import { createComponentInstance, createPhysicalProject } from '../physical/model.js';
-import { firstIsolatedMount } from '../physical/placement.js';
+import { newPartMount } from '../physical/breadboard-layout.js';
 import { writeSketch } from '../simulation/sketch-writer.js';
 
 // "When this happens, do that": a finished, wired circuit with matching code
@@ -44,7 +44,7 @@ export function buildGoalProject({ sensor, output }) {
         });
         project.components.push(component);
         // Small parts start in the breadboard, on strips nothing else uses.
-        const mount = getComponentDef(definitionId).breadboard?.mountable && firstIsolatedMount(project, component, project.surfaces[0]);
+        const mount = getComponentDef(definitionId).breadboard?.mountable && newPartMount(project, component, project.surfaces[0]);
         if (mount) {
             component.placement = { type: 'surface', surfaceId: mount.surfaceId, rotation: mount.rotation, bindings: mount.bindings };
             component.footprintId = mount.footprintId || component.footprintId;
