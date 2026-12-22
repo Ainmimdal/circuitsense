@@ -18,7 +18,7 @@ The browser posts an ordinary chat-completion request to `/api/ai/chat/completio
 - adds the provider key from a secret (`GEMINI_API_KEY`, `GROQ_API_KEY`), which never reaches the browser;
 - tries the next model when one fails for any reason (rate limit, request too large, bad key, outage). The model that answered is in the `X-Elera-Model` response header;
 - asks a model that answered "too many requests" last for the next 30 seconds (or for as long as its `Retry-After` header says), so later requests do not wait on it. Each Worker instance remembers this on its own;
-- asks the next model as well when one has not answered within 5 seconds (`AI_HEDGE_MS` changes this), and returns the first good answer. A single model gets at most 30 seconds.
+- asks the next model as well when one has not answered within 2.5 seconds (`AI_HEDGE_MS` changes this; a normal answer takes 1 to 2), and returns the first good answer. A single model gets at most 30 seconds.
 
 Models, in order:
 
