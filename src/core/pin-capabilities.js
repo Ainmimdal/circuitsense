@@ -65,7 +65,7 @@ export function controllerPinMetadata(definitionOrId) {
     ]);
     return orderedIds.map(pinId => {
         const capabilities = new Set();
-        if (listed(catalog, 'digital', pinId) || listed(catalog, 'serial', pinId) ||
+        if (listed(catalog, 'digital', pinId) || listed(catalog, 'gpio', pinId) || listed(catalog, 'serial', pinId) ||
             listed(catalog.uart, 'rx', pinId) || listed(catalog.uart, 'tx', pinId)) {
             capabilities.add(PIN_CAPABILITY.DIGITAL);
             capabilities.add(PIN_CAPABILITY.DIGITAL_INPUT);

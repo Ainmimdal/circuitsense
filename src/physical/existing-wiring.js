@@ -18,6 +18,11 @@ function isGenerated(component) {
     return component.properties?.provenance?.kind === 'generated';
 }
 
+/** The two sides of a two-legged switch such as a push button, or null. */
+function switchSides(definition) {
+    return definition?.switchContacts?.length === 1 ? definition.switchContacts[0] : null;
+}
+
 function isSupply(type) {
     return type === PIN.VCC || type === PIN.GND;
 }
@@ -63,6 +68,51 @@ export function readExistingWiring(project) {
         return ref ? { controllerId: ref.componentId, boardPin: ref.pinId } : null;
     };
 
+    const isPowerPin = ref => getComponentDef(byId.get(ref.componentId).definitionId).autoWirePins.power?.includes(ref.pinId);
+    const isGroundPin = ref => getComponentDef(byId.get(ref.componentId).definitionId).autoWirePins.ground?.includes(ref.pinId);
+    // The other pins reached from a pin, looking through resistors.
+    const reach = (componentId, pinId) => {
+        const near = pinsWith(componentId, pinId).filter(ref => ref.componentId !== componentId);
+        return near.flatMap(ref => (byId.get(ref.componentId).definitionId === 'resistor'
+            ? [ref, ...pinsWith(ref.componentId, ref.pinId === '1' ? '2' : '1').filter(far => far.componentId !== ref.componentId && far.componentId !== componentId)]
+            : [ref]));
+    };
+    const sideOf = (component, pinId) => {
+        const definition = getComponentDef(component.definitionId);
+        const group = definition.pinGroups?.find(pins => pins.includes(pinId)) || [pinId];
+        const sides = switchSides(definition);
+        return sides && { here: sides.find(side => group.includes(side)), across: sides.find(side => !group.includes(side)) };
+    };
+    /**
+     * A pin the student already uses in another circuit than Auto Wire's own: a
+     * switch in line with a part, or a part driven by a transistor or a sensor.
+     * Auto Wire must not ground that switch (it would short the supply when it
+     * closes) or give the part a second board pin that works against the first.
+     */
+    const isInSeries = (component, pinId, type) => {
+        const own = switchSides(getComponentDef(component.definitionId)) && sideOf(component, pinId);
+        if (own) {
+            if (type !== PIN.GND) return false;
+            if (boards.size && pinsWith(component.id, own.across).some(ref => boards.has(ref.componentId) && isPowerPin(ref))) return true;
+            return reach(component.id, pinId).some(ref => {
+                const role = getComponentDef(byId.get(ref.componentId).definitionId)?.autoWire?.[ref.pinId];
+                return role && !isSupply(role);
+            });
+        }
+        const legs = Object.keys(getComponentDef(component.definitionId).autoWire).length;
+        if (isSupply(type) && legs > 2) return false;
+        const isOutput = ['output', 'actuator'].includes(getComponentDef(component.definitionId).category);
+        return reach(component.id, pinId).some(ref => {
+            const part = byId.get(ref.componentId);
+            const other = getComponentDef(part.definitionId);
+            if (other.simulation?.kind === 'transistor') return true;
+            if (isSupply(type)) return false;
+            if (isOutput && other.category === 'sensor' && other.autoWire?.[ref.pinId] && !isSupply(other.autoWire[ref.pinId])) return true;
+            const side = switchSides(getComponentDef(part.definitionId)) && sideOf(part, ref.pinId);
+            return side && pinsWith(part.id, side.across).some(far => boards.has(far.componentId) && !isGroundPin(far));
+        });
+    };
+
     const reservedPins = [];
     for (const refs of pinsByNet.values()) {
         if (refs.length < 2) continue;
@@ -90,6 +140,10 @@ export function readExistingWiring(project) {
             const direct = boardPinOn(net);
             if (direct) {
                 record.wiredPins[pinId] = direct;
+                continue;
+            }
+            if (isInSeries(component, pinId, type)) {
+                record.wiredPins[pinId] = {};
                 continue;
             }
             if (isSupply(type)) continue;

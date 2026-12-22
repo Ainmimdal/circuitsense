@@ -50,6 +50,10 @@ const ledOn = pin => project => {
     const leds = byType('led');
     return leds.length === 1 && toBoard(leds[0].id, 'A', pin) && toBoard(leds[0].id, 'C', 'GND') && byType('resistor').length >= 1;
 };
+const colorOn = (project, color, pin) => {
+    const { byType, toBoard } = reader(project);
+    return byType('led').some(led => led.properties?.color === color && toBoard(led.id, 'A', pin) && toBoard(led.id, 'C', 'GND'));
+};
 const buttonOn = pin => project => {
     const { byType, toBoard } = reader(project);
     const button = byType('pushbutton')[0] || byType('pushbutton-large')[0];
@@ -73,6 +77,19 @@ const CASES = {
     'blink-button': { steps: [{ prompt: 'Build me an LED blink circuit with a push button to toggle it on and off', check: project => {
         const { byType } = reader(project);
         return byType('led').length === 1 && byType('pushbutton').length + byType('pushbutton-large').length === 1;
+    } }] },
+    'led-analog-pin': { steps: [{ prompt: 'connect an LED to pin A0', check: ledOn('A0') }] },
+    'swap-leds': { steps: [
+        { prompt: 'add a red LED on pin 9 and a green LED on pin 10', check: project => colorOn(project, 'red', '9') && colorOn(project, 'green', '10') },
+        { prompt: 'swap the pins of the two LEDs', check: project => colorOn(project, 'red', '10') && colorOn(project, 'green', '9') },
+    ] },
+    // No code: the button itself switches the LED, so no signal pin may be used.
+    'button-series': { steps: [{ prompt: 'wire a push button in series with an LED on 5V, without using any Arduino pin', check: project => {
+        const { byType, toBoard } = reader(project);
+        const [led] = byType('led'), [button] = byType('pushbutton');
+        const pins = Array.from({ length: 14 }, (_, pin) => String(pin));
+        return Boolean(led && button) && ['1.l', '2.l'].some(leg => toBoard(button.id, leg, '5V')) && toBoard(led.id, 'C', 'GND') &&
+            byType('resistor').length === 1 && !pins.some(pin => toBoard(led.id, 'A', pin) || toBoard(button.id, '1.l', pin) || toBoard(button.id, '2.l', pin));
     } }] },
     'question': { steps: [{ prompt: 'why does an LED need a resistor?', check: project => project.components.length === 1 && project.wires.length === 0 }] },
 };

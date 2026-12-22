@@ -163,7 +163,7 @@ function hintedPin(component, pinId, type, state, used, i2cUsed) {
     if (!hint || hint.controllerId !== state.controller.id || used.has(hint.boardPin)) return null;
     const role = { [PIN.PWM]: 'pwm', [PIN.ANALOG]: 'analog' }[type] || 'digital';
     if (i2cUsed && Object.values(state.pins.i2c || {}).includes(hint.boardPin)) return null;
-    const allowed = [...(state.pins[role] || []), ...(getComponentDef(component.componentId)?.pwmOptional ? state.pins.digital || [] : [])];
+    const allowed = [...(state.pins[role] || []), ...(role === 'digital' ? state.pins.gpio || [] : []), ...(getComponentDef(component.componentId)?.pwmOptional ? state.pins.digital || [] : [])];
     return allowed.includes(hint.boardPin) ? hint.boardPin : null;
 }
 

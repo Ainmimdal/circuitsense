@@ -10,7 +10,7 @@
  */
 import { getComponentDef, PIN } from '../component-library.js';
 import { loadEditorPreferences } from '../core/editor-preferences.js';
-import { canonicalLedColor } from '../core/led-resistor.js';
+import { bareLeds, canonicalLedColor, recommendedLedResistorOhms } from '../core/led-resistor.js';
 import { pinCompatibility } from '../core/pin-capabilities.js';
 import { describeAutomationFailure, planWiredProject } from '../physical/automation.js';
 import { createHalfBreadboardSurface, getSurfaceDefinition } from '../physical/breadboard.js';
@@ -88,6 +88,12 @@ export function boardPinOf(project, component, pinId, pinsWith = netReader(proje
     return null;
 }
 
+/** The LED or display a resistor was added for by Elera, not by the student. */
+function ownerOf(component) {
+    const provenance = component.properties?.provenance;
+    return (provenance?.kind === 'generated' ? provenance.ownerId : provenance?.protects) ?? null;
+}
+
 class ChangePlanner {
     constructor(project, { newWireId }) {
         this.before = project;
@@ -153,8 +159,7 @@ class ChangePlanner {
         const ids = new Set(items.map((item, index) => this.instance(item, `remove[${index}]`).id));
         // A resistor Elera added for an LED goes with the LED.
         for (const component of this.draft.components) {
-            const provenance = component.properties?.provenance;
-            if (provenance?.kind === 'generated' && ids.has(provenance.ownerId)) ids.add(component.id);
+            if (ids.has(ownerOf(component))) ids.add(component.id);
         }
         if (!ids.size) return;
         this.#unplugStrips([...ids]);
@@ -261,25 +266,26 @@ class ChangePlanner {
     /** Take every wire off one leg, and the resistor Elera put in front of it. */
     #unplug(component, pinId) {
         const definition = getSurfaceDefinition(this.draft.surfaces.find(surface => surface.id === component.placement?.surfaceId));
-        const group = definition?.getHole(component.placement.bindings?.[pinId])?.electricalGroup;
-        const helpers = this.draft.components.filter(item => item.properties?.provenance?.kind === 'generated' &&
-            item.properties.provenance.ownerId === component.id && netReader(this.draft)(component.id, pinId).some(ref => ref.componentId === item.id));
+        // Both legs on one side of a push button are the same point.
+        const legs = (getComponentDef(component.definitionId).pinGroups || []).find(pins => pins.includes(pinId)) || [pinId];
+        const groups = new Set(legs.map(leg => definition?.getHole(component.placement.bindings?.[leg])?.electricalGroup).filter(Boolean));
+        const helpers = this.draft.components.filter(item => ownerOf(item) === component.id && netReader(this.draft)(component.id, pinId).some(ref => ref.componentId === item.id));
         this.draft.wires = this.draft.wires.filter(wire => ![wire.from, wire.to].some(ref =>
-            (ref?.type === 'component-pin' && ref.componentId === component.id && ref.pinId === pinId) ||
-            (ref?.type === 'surface-hole' && group && ref.surfaceId === component.placement.surfaceId && definition.getHole(ref.holeId)?.electricalGroup === group)));
+            (ref?.type === 'component-pin' && ref.componentId === component.id && legs.includes(ref.pinId)) ||
+            (ref?.type === 'surface-hole' && ref.surfaceId === component.placement.surfaceId && groups.has(definition?.getHole(ref.holeId)?.electricalGroup))));
         this.draft.properties.netlistIntent = (this.draft.properties.netlistIntent || []).filter(edge =>
-            ![edge.from, edge.to].some(ref => ref?.componentId === component.id && ref.pinId === pinId));
+            ![edge.from, edge.to].some(ref => ref?.componentId === component.id && legs.includes(ref.pinId)));
         if (helpers.length) deleteSelectionCommand({ componentIds: helpers.map(item => item.id) }).apply(this.draft);
         this.toWire.delete(component.id);
     }
 
     connect(items) {
         let wires = items.map((item, index) => ({ field: `wires[${index}]`, ends: this.wire(item, `wires[${index}]`) }));
+        this.#useBothSides(wires, items);
         wires = this.#dropLedResistors(wires);
-        // A button on 5V or with its own resistor is a different circuit from the one Auto Wire makes, so it is wired as written.
-        const asWritten = new Set(wires.filter(({ ends }) => ends.some(end => (isController(end.component)
-            ? supplyRoleOfBoardPin(end.component, end.pinId) === PIN.VCC : !TWO_LEGGED.has(end.component.definitionId))))
-            .flatMap(({ ends }) => ends.map(end => end.component.id)).filter(id => TWO_LEGGED.has(this.component(id).definitionId)));
+        const asWritten = this.#wiredAsWritten(wires);
+        this.#freeRewiredLegs(wires, asWritten);
+        wires = this.#protectLeds(wires, asWritten);
         const byHand = [];
         for (const wire of wires) {
             const own = wire.ends.find(end => asWritten.has(end.component.id));
@@ -288,6 +294,126 @@ class ChangePlanner {
         }
         this.#checkRequests();
         for (const wire of byHand) this.#wireByHand(wire);
+        this.#finishSupplies(asWritten);
+    }
+
+    /**
+     * "5V to the button, the button to the LED" means the two sides of the button. A model may
+     * name no leg, or two legs that are on the same side (1.l and 1.r) and always joined.
+     */
+    #useBothSides(wires, items) {
+        const names = items.flatMap(item => (item && typeof item === 'object' ? [item.from, item.to] : [String(item)]));
+        for (const component of this.draft.components.filter(item => TWO_LEGGED.has(item.definitionId))) {
+            const mine = wires.filter(wire => wire.ends.some(end => end.component === component));
+            const ends = mine.flatMap(wire => wire.ends).filter(end => end.component === component);
+            const named = names.some(name => String(name).toLowerCase().includes(`${component.id.toLowerCase()}.`));
+            const side = end => autoWireLeg(component.definitionId, end.pinId);
+            if (ends.length !== 2 || side(ends[0]) !== side(ends[1])) continue;
+            const feeds = wire => wire.ends.some(end => isController(end.component) && supplyRoleOfBoardPin(end.component, end.pinId) !== PIN.GND);
+            const inLine = mine.some(feeds) && mine.some(wire => this.#isSeriesLeg(wires, wire, component));
+            if (named && !inLine) continue;
+            ends[1].pinId = Object.keys(getComponentDef(component.definitionId).autoWire).find(pinId => pinId !== side(ends[0]));
+        }
+    }
+
+    /**
+     * Parts that are used in another circuit than the one Auto Wire makes, so they
+     * are wired exactly as asked: a button on 5V or with its own resistor, or an
+     * LED that is fed by a button, a transistor or a chip instead of a board pin.
+     */
+    #wiredAsWritten(wires) {
+        const ids = new Set();
+        for (const wire of wires) for (const { component, pinId } of wire.ends) {
+            const definition = getComponentDef(component.definitionId);
+            if (isController(component) || !definition.autoWire) continue;
+            const board = wire.ends.find(end => isController(end.component));
+            const own = TWO_LEGGED.has(component.definitionId) && (board
+                ? supplyRoleOfBoardPin(board.component, board.pinId) === PIN.VCC
+                : wire.ends.some(end => !TWO_LEGGED.has(end.component.definitionId)));
+            // A shared supply says nothing about a part with more pins, such as a sensor.
+            const counts = !isSupplyRole(pinRole(component, autoWireLeg(component.definitionId, pinId))) || Object.keys(definition.autoWire).length === 2;
+            if (own || (counts && this.#isSeriesLeg(wires, wire, component))) ids.add(component.id);
+        }
+        return ids;
+    }
+
+    /** Whether this wire puts the part in line with another part, instead of side by side with it on the same pins. */
+    #isSeriesLeg(wires, wire, component) {
+        const farEnd = (item, near) => item.ends.find(end => end.component !== near);
+        const mine = wire.ends.find(end => end.component === component);
+        const next = farEnd(wire, component);
+        if (!next || isController(next.component)) return false;
+        const beyond = next.component.definitionId !== 'resistor' ? [next]
+            : wires.filter(item => item !== wire && item.ends.some(end => end.component === next.component)).map(item => farEnd(item, next.component)).filter(Boolean);
+        if (beyond.some(end => isController(end.component))) return false;
+        const roleOf = end => pinRole(end.component, autoWireLeg(end.component.definitionId, end.pinId));
+        const isInput = end => ['input', 'sensor'].includes(getComponentDef(end.component.definitionId).category);
+        return beyond.some(end => {
+            if (end.component === component) return false;
+            const [here, there] = [roleOf(mine), roleOf(end)];
+            if (!here || !there) return true;
+            if (isSupplyRole(here) || isSupplyRole(there)) return here !== there;
+            return isInput(mine) !== isInput(end);
+        });
+    }
+
+    /** A leg that gets a new place in a series circuit first leaves the board pin it was on. */
+    #freeRewiredLegs(wires, asWritten) {
+        for (const id of asWritten) {
+            const component = this.component(id);
+            const definition = getComponentDef(component.definitionId);
+            if (this.added.includes(id) || !(definition.needsResistor || TWO_LEGGED.has(component.definitionId))) continue;
+            for (const wire of wires.filter(item => item.ends.some(end => end.component === component))) {
+                const leg = autoWireLeg(component.definitionId, wire.ends.find(end => end.component === component).pinId);
+                const board = wire.ends.find(end => isController(end.component));
+                const moves = board ? supplyRoleOfBoardPin(board.component, board.pinId) === PIN.VCC : this.#isSeriesLeg(wires, wire, component);
+                const now = moves && boardPinOf(this.draft, component, leg);
+                if (now && !(now.board === board?.component && now.pinId === board.pinId)) this.#unplug(component, leg);
+            }
+        }
+    }
+
+    /** A resistor in front of every LED and display segment that would be wired without one. */
+    #protectLeds(wires, asWritten) {
+        const isResistor = component => component.definitionId === 'resistor';
+        const pinsWith = netReader(this.draft);
+        const hasResistor = (component, pinId) => wires.some(wire => wire.ends.some(end => end.component === component && end.pinId === pinId) &&
+            wire.ends.some(end => isResistor(end.component))) || pinsWith(component.id, pinId).some(ref => isResistor(this.component(ref.componentId)));
+        const legsOf = component => {
+            const definition = getComponentDef(component.definitionId);
+            if (!definition.needsResistor) return bareLeds(definition);
+            if (!asWritten.has(component.id)) return [];
+            const returnPins = Object.keys(definition.autoWire).filter(pinId => definition.autoWire[pinId] === PIN.GND);
+            return signalPins(component.definitionId).map(pinId => ({ pinId, returnPins }));
+        };
+        const out = [];
+        for (const wire of wires) {
+            const load = wire.ends.find(end => legsOf(end.component).some(({ pinId, returnPins }) =>
+                pinId === end.pinId && ![pinId, ...returnPins].some(pin => hasResistor(end.component, pin))));
+            if (!load) { out.push(wire); continue; }
+            const source = wire.ends.find(end => end !== load);
+            const voltage = getComponentDef((isController(source.component) ? source.component : this.boards[0])?.definitionId)?.autoWirePins.logicVoltage;
+            this.#addPart({ partId: 'resistor', value: recommendedLedResistorOhms(load.component.properties?.color, voltage) });
+            const resistor = this.draft.components.at(-1);
+            resistor.properties.provenance.protects = load.component.id;
+            out.push({ ...wire, ends: [source, { component: resistor, pinId: '1' }] }, { ...wire, ends: [{ component: resistor, pinId: '2' }, load] });
+        }
+        return out;
+    }
+
+    /** Parts wired as written still need power and ground when nobody mentioned them. */
+    #finishSupplies(asWritten) {
+        for (const component of [...asWritten].map(id => this.component(id))) {
+            for (const [pinId, role] of Object.entries(getComponentDef(component.definitionId).autoWire)) {
+                if (!isSupplyRole(role)) continue;
+                const net = netReader(this.draft)(component.id, pinId).map(ref => this.component(ref.componentId) && { ...ref, component: this.component(ref.componentId) }).filter(Boolean);
+                const isSameSupply = ref => pinRole(ref.component, autoWireLeg(ref.component.definitionId, ref.pinId)) === role;
+                if (net.some(ref => isController(ref.component) || !isSameSupply(ref))) continue;
+                const board = this.boards[0];
+                const boardPin = board && findBoardPin(board.definitionId, role === PIN.GND ? 'GND' : 'VCC');
+                if (boardPin) this.#wireByHand({ field: 'wires', ends: [{ component: board, pinId: boardPin }, { component, pinId }] });
+            }
+        }
     }
 
     /**
@@ -349,6 +475,16 @@ class ChangePlanner {
     #checkRequests() {
         const pinsWith = netReader(this.draft);
         const claimed = new Map();
+        const moves = [];
+        // Swapping two parts is fine: a pin is free when the part on it is moving away.
+        const isLeaving = (id, key) => {
+            const pins = this.requested.get(id);
+            const legs = pins && signalPins(this.component(id).definitionId).filter(pinId => {
+                const now = boardPinOf(this.draft, this.component(id), pinId, pinsWith);
+                return now && `${now.board.id}.${now.pinId}` === key;
+            });
+            return Boolean(legs?.length) && legs.every(pinId => pins[pinId] && `${pins[pinId].controllerId}.${pins[pinId].boardPin}` !== key);
+        };
         for (const [componentId, pins] of this.requested) {
             const component = this.component(componentId);
             for (const [pinId, { controllerId, boardPin }] of Object.entries(pins)) {
@@ -358,7 +494,7 @@ class ChangePlanner {
                 const shared = role === PIN.I2C_SDA || role === PIN.I2C_SCL;
                 const key = `${controllerId}.${boardPin}`;
                 const others = [...new Set(pinsWith(controllerId, boardPin)
-                    .flatMap(ref => this.#partsBehind(ref, pinsWith)).filter(id => id !== componentId))];
+                    .flatMap(ref => this.#partsBehind(ref, pinsWith)).filter(id => id !== componentId && !isLeaving(id, key)))];
                 const other = claimed.get(key) || others[0];
                 if (other && !shared) {
                     fail(`${key} is already used by ${other} (${partName(this.component(other))}). Free pins that work for ${componentId}: ${this.freePins(board, component, pinId) || 'none'}.`);
@@ -368,9 +504,10 @@ class ChangePlanner {
                 if (!fit.compatible) {
                     fail(`${componentId} (${partName(component)}) ${pinId} cannot use pin ${boardPin}: ${fit.reason} Free pins that work: ${this.freePins(board, component, pinId) || 'none'}.`);
                 }
-                this.#moveHandWire(component, pinId, board, boardPin);
+                moves.push(this.#handWireMove(component, pinId, board, boardPin));
             }
         }
+        for (const move of moves) move?.();
     }
 
     /** The parts a board pin really drives: the part itself, or the one behind a resistor. */
@@ -390,20 +527,22 @@ class ChangePlanner {
     }
 
     /** "Move the LED to pin 10" when the student drew the wire: the same wire goes to the new pin. */
-    #moveHandWire(component, pinId, board, boardPin) {
+    #handWireMove(component, pinId, board, boardPin) {
         const now = boardPinOf(this.draft, component, pinId);
-        if (!now || (now.board.id === board.id && now.pinId === boardPin)) return;
+        if (!now || (now.board.id === board.id && now.pinId === boardPin)) return null;
         const isOld = ref => ref?.type === 'component-pin' && ref.componentId === now.board.id && ref.pinId === now.pinId;
         for (const wire of this.draft.wires) {
             if (wire.properties?.generated) continue;
             if (!isOld(wire.from) && !isOld(wire.to)) continue;
             if (!boardPinOf({ ...this.draft, wires: this.draft.wires.filter(item => item !== wire) }, component, pinId)) {
-                const next = componentPinRef(board.id, boardPin);
-                if (isOld(wire.from)) wire.from = next; else wire.to = next;
-                wire.route = { mode: 'auto', waypoints: [] };
-                return;
+                const side = isOld(wire.from) ? 'from' : 'to';
+                return () => {
+                    wire[side] = componentPinRef(board.id, boardPin);
+                    wire.route = { mode: 'auto', waypoints: [] };
+                };
             }
         }
+        return null;
     }
 
     #wireByHand({ ends, field }) {
@@ -429,6 +568,16 @@ class ChangePlanner {
     }
 
     // ── Finishing ──────────────────────────────────────
+    /** Parts Elera cannot wire by itself, such as a keypad, are easy to mistake for finished ones. */
+    noteLooseParts(project) {
+        const pinsWith = netReader(project);
+        const loose = this.added.map(id => project.components.find(component => component.id === id)).filter(component => component &&
+            !isController(component) && !getComponentDef(component.definitionId).autoWire && pinNamesOf(component.definitionId).length > 1 &&
+            pinNamesOf(component.definitionId).every(pinId => pinsWith(component.id, pinId).every(ref => ref.componentId === component.id)));
+        const names = [...new Set(loose.map(partName))];
+        if (names.length) this.notes.push(`Not wired yet: ${names.join(', ')}. Tell me which pins to use, or draw the wires yourself.`);
+    }
+
     wireAndArrange({ arrange }) {
         const componentIds = [...this.toWire].filter(id => this.component(id));
         const options = {
@@ -470,14 +619,14 @@ function describeChange(before, after, { arranged }) {
         return words ? `${label(component)} ${words}` : `${label(component)} ${pinId}`;
     };
     const ohms = component => `${component.properties?.value || getComponentDef('resistor').attrs.value} Ω`.replace(/([kM]) Ω/, ' $1Ω');
-    const isHelper = component => component.properties?.provenance?.kind === 'generated';
+    const isHelper = component => ownerOf(component) !== null;
 
     for (const component of before.components) if (!now.has(component.id) && !isHelper(component)) lines.push(`Remove the ${partName(component)}`);
     if (after.surfaces.length > before.surfaces.length) lines.push('Add a breadboard');
     for (const component of after.components) {
         if (old.has(component.id)) continue;
         if (!isHelper(component)) lines.push(`Add ${component.definitionId === 'resistor' ? `a ${ohms(component)} resistor` : `the ${label(component)}`}`);
-        else if (!old.has(component.properties.provenance.ownerId)) lines.push(`Add a ${ohms(component)} resistor to protect the ${partName(now.get(component.properties.provenance.ownerId))}`);
+        else if (!old.has(ownerOf(component)) || component.properties.provenance.protects) lines.push(`Add a ${ohms(component)} resistor to protect the ${partName(now.get(ownerOf(component)))}`);
     }
     const oldPins = netReader(before), newPins = netReader(after);
     const wired = [];
@@ -492,9 +641,19 @@ function describeChange(before, after, { arranged }) {
             const supply = target && supplyRoleOfBoardPin(target.board, target.pinId);
             const pinName = value => (supplyRoleOfBoardPin(value.board, value.pinId) ? value.pinId.replace(/\.\d+$/, '') : `pin ${value.pinId}`);
             if (same(target, previous) || (supply && previous && supplyRoleOfBoardPin(previous.board, previous.pinId) === supply && pinName(previous) === pinName(target))) continue;
-            if (target && previous && !supply) lines.push(`Move ${leg(component, pinId)} from ${pinName(previous)} to ${pinName(target)}`);
+            if (target && previous && !supply && target.board.id !== previous.board.id) lines.push(`Move ${leg(component, pinId)} to ${pinName(target)} on the ${label(target.board)}`);
+            else if (target && previous && !supply) lines.push(`Move ${leg(component, pinId)} from ${pinName(previous)} to ${pinName(target)}`);
             else if (target) wired.push({ supply, text: `${leg(component, pinId)} to ${pinName(target)}` });
             else if (previous) lines.push(`Disconnect ${leg(component, pinId)} from ${pinName(previous)}`);
+        }
+    }
+    // Two boards that talk to each other.
+    for (const board of after.components.filter(isController)) for (const pinId of pinNamesOf(board.definitionId)) {
+        for (const ref of newPins(board.id, pinId)) {
+            const other = now.get(ref.componentId);
+            if (!isController(other) || after.components.indexOf(other) <= after.components.indexOf(board)) continue;
+            if (old.has(board.id) && old.has(other.id) && oldPins(board.id, pinId).some(item => item.componentId === other.id && item.pinId === ref.pinId)) continue;
+            lines.push(`Connect ${label(board)} ${pinId} to ${label(other)} ${ref.pinId}`);
         }
     }
     const signals = wired.filter(item => !item.supply), supplies = wired.filter(item => item.supply);
@@ -540,6 +699,7 @@ export function planCircuitChange(project, request, { newWireId }) {
     const wantsTidy = request.tidy === true || request.tidy === 'true';
     const arranged = planner.draft.components.length > 0 && (wantsTidy || (fresh && planner.added.length > 0));
     const next = planner.wireAndArrange({ arrange: arranged });
+    planner.noteLooseParts(next);
     const known = new Set(validatePhysicalProject(project).all.map(issue => issue.id));
     const introduced = validatePhysicalProject(next).all.filter(issue => !known.has(issue.id));
     const errors = introduced.filter(issue => issue.severity === 'error');

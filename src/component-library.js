@@ -735,6 +735,7 @@ const defineWokwiComponent = definition => {
         id: 'dc-motor', name: 'DC Motor', tag: 'elera-dc-motor', category: 'actuator',
         size: { width: 116, height: 60 }, currentDraw_mA: 200, keywords: ['hobby motor', 'fan'],
         pinMeta: { '+': PIN.SIGNAL, '-': PIN.SIGNAL },
+        needsDriver: { kind: 'motor', pins: ['+', '-'] },
         simulation: { kind: 'motor', pins: ['+', '-'] },
     },
 ].forEach(defineWokwiComponent);

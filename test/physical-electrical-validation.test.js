@@ -429,3 +429,42 @@ test('supply-conflict allows two supply pins at the same voltage', () => {
     const result = ids(project({ components: [part('mcu', 'franzininho')], wires: connect([['mcu', 'VCC.1'], ['mcu', 'VCC.2']]) }));
     assert.ok(!result.some(id => id.startsWith('supply-conflict:')));
 });
+
+test('needs-driver flags a DC motor on a pin, not one on the supply or behind a transistor', () => {
+    const components = [part('uno', 'arduino-uno'), part('m1', 'dc-motor'), part('q1', 'transistor-npn')];
+    const onPin = byId(project({ components, wires: connect([['m1', '+'], ['uno', '9']], [['m1', '-'], ['uno', 'GND.1']]) }), 'needs-driver:m1');
+    assert.equal(onPin?.severity, 'error');
+    assert.match(onPin.message, /transistor/);
+    for (const wires of [
+        connect([['m1', '+'], ['uno', '5V']], [['m1', '-'], ['uno', 'GND.1']]),
+        connect([['m1', '+'], ['uno', '5V']], [['m1', '-'], ['q1', 'C']], [['q1', 'E'], ['uno', 'GND.1']]),
+    ]) assert.ok(!ids(project({ components, wires })).includes('needs-driver:m1'));
+});
+
+test('display-no-resistor flags bare segments of a 7-segment display and a bar graph', () => {
+    const display = (type, pins, com, resistor) => byId(project({
+        components: [part('uno', 'arduino-uno'), part('d', type), part('r', 'resistor')],
+        wires: [
+            ...connect(...pins.map((pinId, index) => [['d', pinId], ['uno', String(index + 2)]])),
+            ...(resistor ? connect([['d', com], ['r', '1']], [['r', '2'], ['uno', 'GND.1']]) : connect([['d', com], ['uno', 'GND.1']])),
+        ],
+    }), 'display-no-resistor:d');
+    assert.match(display('seven-segment', ['A', 'B'], 'COM.2')?.message, /2 segments wired without a resistor/);
+    assert.equal(display('led-bar-graph', ['A1'], 'C1')?.severity, 'warning');
+    assert.equal(display('seven-segment', ['A'], 'COM.1', true), undefined);
+});
+
+test('the LEDs of a bar graph may share one ground', () => {
+    const wires = connect([['d', 'C1'], ['uno', 'GND.1']], [['d', 'C2'], ['uno', 'GND.1']]);
+    const components = [part('uno', 'arduino-uno'), part('d', 'led-bar-graph')];
+    assert.ok(!ids(project({ components, wires })).some(id => id.startsWith('shorted-pins:')));
+    assert.ok(ids(project({ components, wires: connect([['d', 'A1'], ['uno', '2']], [['d', 'C1'], ['uno', '2']]) })).some(id => id.startsWith('shorted-pins:')));
+});
+
+test('an LED on a pin that carries I2C is an error, a pull-up resistor is not', () => {
+    const lcd = connect([['lcd', 'SDA'], ['uno', 'A4']], [['lcd', 'SCL'], ['uno', 'A5']], [['lcd', 'VCC'], ['uno', '5V']], [['lcd', 'GND'], ['uno', 'GND.1']]);
+    const components = [part('uno', 'arduino-uno'), part('lcd', 'lcd1602'), part('led', 'led'), part('r', 'resistor')];
+    const shared = connect([['r', '1'], ['uno', 'A4']], [['r', '2'], ['led', 'A']], [['led', 'C'], ['uno', 'GND.2']]);
+    assert.equal(byId(project({ components, wires: [...lcd, ...shared] }), 'i2c-pin-shared:uno:A4')?.severity, 'error');
+    assert.equal(byId(project({ components, wires: [...lcd, ...connect([['r', '1'], ['uno', 'A4']], [['r', '2'], ['uno', '5V']])] }), 'i2c-pin-shared:uno:A4'), undefined);
+});
