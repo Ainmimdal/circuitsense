@@ -22,6 +22,15 @@ import {
     withExplicitSvgSize,
 } from '../core/custom-part-pins.js';
 import { photoPinScanner, ScanCancelled } from '../core/photo-pin-scanner.js';
+import {
+    dropOverlapping,
+    nextUnnamedPin,
+    PinHistory,
+    pinAt,
+    QUICK_PIN_NAMES,
+    snapRadius,
+    snapToPinCentre,
+} from '../core/pin-placement.js';
 import { physicalCircuitStore } from '../physical/circuit-store.js';
 import { confirmDialog } from './app-dialogs.js';
 import { faIcon } from '../utils/fa-icons.js';
@@ -73,6 +82,8 @@ class ComponentBuilderModal extends LitElement {
         _loading: { state: true },
         _suggestions: { state: true },
         _looking: { state: true },
+        _snap: { state: true },
+        _historyTick: { state: true },
     };
 
     static styles = css`
@@ -191,6 +202,8 @@ class ComponentBuilderModal extends LitElement {
         .body {
             overflow: auto;
             padding: 16px;
+            /* Keep room for the scrollbar so its coming and going never resizes the picture. */
+            scrollbar-gutter: stable;
         }
 
         .layout {
@@ -399,6 +412,7 @@ class ComponentBuilderModal extends LitElement {
             align-items: center;
             gap: 8px;
             margin-top: 12px;
+            flex-wrap: wrap;
         }
 
         .placement-actions .btn {
@@ -461,6 +475,44 @@ class ComponentBuilderModal extends LitElement {
         .pin-marker.power { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, .25); }
         .pin-marker.ground { background: #111827; box-shadow: 0 0 0 3px rgba(255, 255, 255, .16); }
         .pin-marker.selected { z-index: 2; box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary-hover) 60%, transparent); }
+        /* The pin being named stands out, so a beginner sees which marker the name buttons change. */
+        .pin-marker.selected { outline: 2px solid #facc15; outline-offset: 3px; transform: translate(-50%, -50%) scale(1.25); }
+        .ghost-pin {
+            position: absolute; width: 14px; height: 14px; transform: translate(-50%, -50%);
+            border: 2px solid #fff; border-radius: 50%; background: rgba(34, 197, 94, .45);
+            box-shadow: 0 0 0 1px rgba(0, 0, 0, .6); pointer-events: none; display: none;
+        }
+        .ghost-pin.snapped { background: rgba(34, 197, 94, .8); }
+        .loupe {
+            position: fixed; z-index: 10; width: 132px; height: 132px; border-radius: 50%;
+            border: 2px solid #fafafa; box-shadow: 0 6px 22px rgba(0, 0, 0, .55), 0 0 0 1px rgba(0, 0, 0, .6);
+            background-color: #0c0c0e; background-repeat: no-repeat; pointer-events: none; display: none; overflow: hidden;
+        }
+        .loupe::before, .loupe::after {
+            content: ''; position: absolute; left: 50%; top: 50%; background: rgba(250, 250, 250, .85);
+            box-shadow: 0 0 0 1px rgba(0, 0, 0, .45);
+        }
+        .loupe::before { width: 1px; height: 26px; transform: translate(-50%, -50%); }
+        .loupe::after { width: 26px; height: 1px; transform: translate(-50%, -50%); }
+        .loupe-dot {
+            position: absolute; width: 10px; height: 10px; border-radius: 50%; transform: translate(-50%, -50%);
+            border: 2px solid #fff; background: #22c55e; box-shadow: 0 0 0 1px rgba(0, 0, 0, .6); display: none;
+        }
+        .name-bar {
+            display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 12px; padding: 9px 10px;
+            border: 1px solid var(--panel-border, #27272a); border-radius: 6px; font-size: 11px;
+        }
+        .name-bar .name-what { width: 100%; color: var(--text); }
+        .name-bar .name-what strong { font-weight: 600; }
+        .chip {
+            height: 26px; padding: 0 9px; border-radius: 13px; border: 1px solid var(--panel-border, #3f3f46);
+            background: transparent; color: var(--text, #fafafa); font: 600 11px var(--font-ui, sans-serif); cursor: pointer;
+        }
+        .chip:hover:not(:disabled) { border-color: var(--primary-hover, #22c55e); }
+        .chip:disabled { opacity: .35; cursor: default; text-decoration: line-through; }
+        .chip.next { margin-left: auto; }
+        .snap-toggle { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 11px; color: var(--text-muted); }
+        .snap-toggle input { margin: 0; width: auto; }
         .row-start {
             position: absolute; width: 14px; height: 14px; transform: translate(-50%, -50%);
             border: 2px dashed #fff; border-radius: 50%; pointer-events: none;
@@ -562,6 +614,8 @@ class ComponentBuilderModal extends LitElement {
 
     disconnectedCallback() {
         window.removeEventListener('resize', this._onWindowResize);
+        this._shellObserver?.disconnect();
+        this._observedShell = null;
         this._stopScan();
         super.disconnectedCallback();
     }
@@ -598,6 +652,9 @@ class ComponentBuilderModal extends LitElement {
         this._scanId = (this._scanId || 0) + 1;
         this._offerMatches = true;
         this._pixelCache = null;
+        this._snap ??= true;
+        this._history = new PinHistory();
+        this._historyTick = 0;
     }
 
     /** Editing a built-in part: only the visual pin positions may move. */
@@ -614,12 +671,37 @@ class ComponentBuilderModal extends LitElement {
         if (this.open && changedProperties.has('open')) {
             this.renderRoot.querySelector('.modal')?.focus();
         }
-        const shell = this.open ? this.renderRoot.querySelector('.preview-shell') : null;
-        if (shell && shell.clientWidth && Math.abs(shell.clientWidth - (this._shellWidth || 0)) > 1) {
-            this._shellWidth = shell.clientWidth;
-            this.requestUpdate();
-        }
+        this._watchShell(this.open ? this.renderRoot.querySelector('.preview-shell') : null);
         if (this.open && this._alignOnly) this._mountProviderArtwork();
+    }
+
+    /**
+     * The picture is sized to the room its frame has. Reading that width on
+     * every render used to loop forever on some screens: a bigger picture
+     * brought a scrollbar, the scrollbar made the frame narrower, the smaller
+     * picture removed the scrollbar, and round again until the tab crashed.
+     * Now a ResizeObserver reports the width at most once a frame, and the
+     * picture only grows again for a change bigger than any scrollbar.
+     */
+    _watchShell(shell) {
+        if (shell === this._observedShell) return;
+        this._shellObserver?.disconnect();
+        this._observedShell = shell;
+        if (!shell) return;
+        if (typeof ResizeObserver !== 'function') {
+            this._shellWidth = shell.clientWidth || this._shellWidth;
+            return;
+        }
+        this._shellObserver = new ResizeObserver(() => {
+            const width = shell.clientWidth;
+            const current = this._shellWidth || 0;
+            if (!width) return;
+            if (width < current - 1 || width > current + SCROLLBAR_ROOM || !current) {
+                this._shellWidth = width;
+                this.requestUpdate();
+            }
+        });
+        this._shellObserver.observe(shell);
     }
 
     _beginSession(componentId) {
@@ -756,12 +838,17 @@ class ComponentBuilderModal extends LitElement {
             this._offerMatches = true;
             this._stopScan();
             if (replacing && this._pins.length) {
+                this._remember();
                 this._pins = rescalePins(this._pins, previousSize, metrics.size);
                 this._notice = 'New image loaded and your pins were kept. Check they still sit on the right spots.';
                 return;
             }
             this._pins = [];
             this._selectedPinIndex = -1;
+            this._history?.clear();
+            this._historyTick = (this._historyTick || 0) + 1;
+            // Read the pixels now, so the first click can already snap to a pin.
+            queueMicrotask(() => this._snapPixels());
             if (svgDoc) this._detectPins();
             // Photos are not scanned on upload: the student starts a scan with
             // Find pins, so a slow scan never greets them on a weak computer.
@@ -800,6 +887,7 @@ class ComponentBuilderModal extends LitElement {
         }
         // Keep the old names of a saved part so its wires can follow.
         const originals = this._pins.map(pin => pin.originalName).filter(Boolean);
+        this._remember();
         this._pins = result.pins.map(pin => ({
             ...pin,
             originalName: originals.includes(pin.name) ? pin.name : undefined,
@@ -924,8 +1012,13 @@ class ComponentBuilderModal extends LitElement {
     }
 
     _acceptSuggestions() {
-        const pins = this._suggestions?.pins || [];
-        if (!pins.length) return;
+        // A suggestion on a pin placed since the scan would stack two pins on one spot.
+        const pins = dropOverlapping(this._suggestions?.pins || [], this._pins, this._hitRadius());
+        if (!pins.length) {
+            this._suggestions = null;
+            return;
+        }
+        this._remember();
         const added = [];
         for (const pin of pins) {
             added.push({
@@ -937,12 +1030,13 @@ class ComponentBuilderModal extends LitElement {
             });
         }
         this._pins = [...this._pins, ...added];
-        this._selectedPinIndex = this._pins.length - added.length;
+        // Naming starts with the first pin that still needs a name, in board order.
+        const first = nextUnnamedPin(this._pins, -1);
+        this._selectedPinIndex = first !== -1 ? first : this._pins.length - added.length;
         this._suggestions = null;
         this._dirty = true;
-        this._notice = `Added ${added.length} ${added.length === 1 ? 'pin' : 'pins'}. Drag any marker that is off its pin, ` +
-            'then rename each pin to match the label printed on the board.';
-        this._focusPinName(this._selectedPinIndex);
+        // The name bar above the picture says what to do next.
+        this._notice = '';
     }
 
     _dismissSuggestions() {
@@ -966,22 +1060,183 @@ class ComponentBuilderModal extends LitElement {
     }
 
     _addPinAt(point) {
+        this._remember();
         const name = nextPinName(this._pins);
         this._pins = [...this._pins, { name, type: PIN.SIGNAL, typeSet: false, x: point.x, y: point.y }];
         this._selectedPinIndex = this._pins.length - 1;
         this._dirty = true;
         this._notice = '';
-        this._focusPinName(this._selectedPinIndex);
     }
 
-    _focusPinName(index) {
-        this.updateComplete.then(() => {
-            const input = this.renderRoot.querySelectorAll('.pin-name-field input')[index];
-            input?.scrollIntoView({ block: 'nearest' });
-            input?.focus();
-            input?.select();
+    // ------------------------------------------------------------ undo
+
+    _pinState() {
+        return { pins: this._pins, selected: this._selectedPinIndex };
+    }
+
+    /** Call just before changing the pins, so the change can be undone. */
+    _remember(key = null) {
+        this._history ??= new PinHistory();
+        this._history.record(this._pinState(), key);
+        this._historyTick = (this._historyTick || 0) + 1;
+    }
+
+    _restore(state) {
+        if (!state) return;
+        this._pins = state.pins;
+        this._selectedPinIndex = Math.min(state.selected, this._pins.length - 1);
+        this._suggestions = null;
+        this._dirty = true;
+        this._historyTick = (this._historyTick || 0) + 1;
+    }
+
+    _undo() {
+        this._restore(this._history?.undo(this._pinState()));
+    }
+
+    _redo() {
+        this._restore(this._history?.redo(this._pinState()));
+    }
+
+    // ------------------------------------------------------------ placing helpers
+
+    /** Image pixels per screen pixel in the preview. */
+    _imagePerScreen() {
+        const rect = this.renderRoot.querySelector('.preview')?.getBoundingClientRect();
+        const bounds = this._previewBounds();
+        return rect?.width ? bounds.width / rect.width : 1 / this._previewScale();
+    }
+
+    /** How close to a marker a click counts as a click on that pin, in image pixels. */
+    _hitRadius() {
+        return Math.max(2, 11 * this._imagePerScreen());
+    }
+
+    /** Pixels of the picture for snapping; null until they have been read once. */
+    _snapPixels() {
+        if (!this._imageUrl || this._alignOnly) return null;
+        const width = Math.round(this._imageWidth);
+        const height = Math.round(this._imageHeight);
+        const scale = Math.min(1, MAX_SCAN_SIDE / Math.max(width, height, 1));
+        const w = Math.max(1, Math.round(width * scale));
+        const h = Math.max(1, Math.round(height * scale));
+        const cache = this._pixelCache;
+        if (cache?.url === this._imageUrl && cache.width === w && cache.height === h) return { ...cache, scale };
+        if (!this._readingPixels) {
+            this._readingPixels = this._readPixels(w, h).catch(() => null).finally(() => { this._readingPixels = null; });
+        }
+        return null;
+    }
+
+    /** A rough point moved to the centre of the pad under it, when snapping is on. */
+    _snapped(point, event) {
+        if (!this._snap || event?.altKey) return { ...point, snapped: false };
+        const source = this._snapPixels();
+        if (!source) return { ...point, snapped: false };
+        const { pixels, width, height, scale } = source;
+        const result = snapToPinCentre(pixels, width, height, { x: point.x * scale, y: point.y * scale },
+            { radius: snapRadius(width, height) });
+        if (!result.snapped) return { ...point, snapped: false };
+        return {
+            x: this._clampCoord(roundCoord(result.x / scale), this._imageWidth),
+            y: this._clampCoord(roundCoord(result.y / scale), this._imageHeight),
+            snapped: true,
+        };
+    }
+
+    _setQuickName(name) {
+        const index = this._selectedPinIndex;
+        if (!this._pins[index]) return;
+        this._remember();
+        this._updatePin(index, { name });
+        const next = nextUnnamedPin(this._pins, index);
+        if (next !== -1) this._selectedPinIndex = next;
+    }
+
+    _selectNextPin(step = 1) {
+        if (!this._pins.length) return;
+        const from = this._selectedPinIndex < 0 ? (step > 0 ? -1 : 0) : this._selectedPinIndex;
+        this._selectedPinIndex = (from + step + this._pins.length) % this._pins.length;
+    }
+
+    // ------------------------------------------------------------ magnifier
+
+    _loupeParts() {
+        const root = this.renderRoot;
+        return {
+            loupe: root.querySelector('.loupe'),
+            dot: root.querySelector('.loupe-dot'),
+            ghost: root.querySelector('.ghost-pin'),
+            preview: root.querySelector('.preview'),
+        };
+    }
+
+    /** Show the magnifier around an image point, near the pointer at (clientX, clientY). */
+    _showLoupe(point, clientX, clientY, { ghost = null } = {}) {
+        const { loupe, dot, ghost: ghostEl, preview } = this._loupeParts();
+        if (!loupe || !preview || this._alignOnly) return;
+        const rect = preview.getBoundingClientRect();
+        const bounds = this._previewBounds();
+        const scale = rect.width / bounds.width;
+        const zoom = LOUPE_ZOOM;
+        const size = 132;
+        const px = (point.x * scale) * zoom;
+        const py = (point.y * scale) * zoom;
+        loupe.style.backgroundImage = `url("${this._imageUrl}")`;
+        loupe.style.backgroundSize = `${this._imageWidth * scale * zoom}px ${this._imageHeight * scale * zoom}px`;
+        loupe.style.backgroundPosition = `${size / 2 - px}px ${size / 2 - py}px`;
+        // Above and to the right of the pointer, flipped where it would leave the screen.
+        let left = clientX + 24;
+        let top = clientY - size - 24;
+        if (left + size > window.innerWidth - 8) left = clientX - size - 24;
+        if (top < 8) top = clientY + 24;
+        loupe.style.left = `${left}px`;
+        loupe.style.top = `${top}px`;
+        loupe.style.display = 'block';
+        if (dot) {
+            if (ghost?.snapped) {
+                dot.style.left = `${size / 2 + (ghost.x - point.x) * scale * zoom}px`;
+                dot.style.top = `${size / 2 + (ghost.y - point.y) * scale * zoom}px`;
+                dot.style.display = 'block';
+            } else dot.style.display = 'none';
+        }
+        if (ghostEl) {
+            if (ghost) {
+                ghostEl.style.left = `${(ghost.x - bounds.x) / bounds.width * 100}%`;
+                ghostEl.style.top = `${(ghost.y - bounds.y) / bounds.height * 100}%`;
+                ghostEl.classList.toggle('snapped', Boolean(ghost.snapped));
+                ghostEl.style.display = 'block';
+            } else ghostEl.style.display = 'none';
+        }
+    }
+
+    _hideLoupe() {
+        const { loupe, ghost } = this._loupeParts();
+        if (loupe) loupe.style.display = 'none';
+        if (ghost) ghost.style.display = 'none';
+        cancelAnimationFrame(this._hoverFrame);
+        this._hoverFrame = 0;
+    }
+
+    _onPreviewHover(e) {
+        if (this._alignOnly || !this._imageUrl || this._dragging || e.pointerType === 'touch') return;
+        const { clientX, clientY, altKey } = e;
+        const target = e.target;
+        if (target?.closest?.('.pin-marker, .suggestion')) {
+            this._hideLoupe();
+            return;
+        }
+        // One update a frame is plenty, and keeps slow computers smooth.
+        cancelAnimationFrame(this._hoverFrame);
+        this._hoverFrame = requestAnimationFrame(() => {
+            this._hoverFrame = 0;
+            const point = this._pointFromEvent({ clientX, clientY });
+            const onPin = pinAt(this._pins, point, this._hitRadius()) !== -1;
+            const ghost = onPin ? null : this._snapped(point, { altKey });
+            this._showLoupe(point, clientX, clientY, { ghost });
         });
     }
+
 
     _startRowTool() {
         this._rowTool = { start: null };
@@ -990,7 +1245,14 @@ class ComponentBuilderModal extends LitElement {
 
     _onPreviewClick(e) {
         if (this._alignOnly || !this._imageUrl) return;
-        const point = this._pointFromEvent(e);
+        const rough = this._pointFromEvent(e);
+        // A click right beside a marker means that pin, not a second pin on top of it.
+        const hit = this._rowTool ? -1 : pinAt(this._pins, rough, this._hitRadius());
+        if (hit !== -1) {
+            this._selectPin(hit);
+            return;
+        }
+        const { snapped, ...point } = this._snapped(rough, e);
         if (this._rowTool) {
             if (!this._rowTool.start) {
                 this._rowTool = { start: point };
@@ -998,12 +1260,13 @@ class ComponentBuilderModal extends LitElement {
             }
             const row = layoutPinRow(this._rowTool.start, point, this._rowCount, this._pins)
                 .map(pin => ({ ...pin, typeSet: false }));
+            this._remember();
             this._pins = [...this._pins, ...row];
-            this._selectedPinIndex = this._pins.length - row.length;
+            const first = nextUnnamedPin(this._pins, -1);
+            this._selectedPinIndex = first !== -1 ? first : this._pins.length - row.length;
             this._rowTool = null;
             this._dirty = true;
-            this._notice = `Added ${row.length} pins. Rename them to match the labels on the board.`;
-            this._focusPinName(this._selectedPinIndex);
+            this._notice = '';
             return;
         }
         if (this._suggestions) {
@@ -1034,6 +1297,7 @@ class ComponentBuilderModal extends LitElement {
     }
 
     _removePin(index) {
+        this._remember();
         this._pins = this._pins.filter((_, i) => i !== index);
         if (!this._pins.length) this._selectedPinIndex = -1;
         else if (this._selectedPinIndex >= index) this._selectedPinIndex = Math.max(0, this._selectedPinIndex - 1);
@@ -1048,8 +1312,26 @@ class ComponentBuilderModal extends LitElement {
             return;
         }
         const typing = e.composedPath().some(node => ['INPUT', 'TEXTAREA', 'SELECT'].includes(node?.tagName));
+        if (typing) return;
+        const mod = e.ctrlKey || e.metaKey;
+        if (mod && !this._alignOnly && (e.key === 'z' || e.key === 'Z')) {
+            e.preventDefault();
+            if (e.shiftKey) this._redo();
+            else this._undo();
+            return;
+        }
+        if (mod && !this._alignOnly && (e.key === 'y' || e.key === 'Y')) {
+            e.preventDefault();
+            this._redo();
+            return;
+        }
+        if (e.key === 'Tab' && this._pins.length && e.target === this.renderRoot.querySelector('.modal')) {
+            e.preventDefault();
+            this._selectNextPin(e.shiftKey ? -1 : 1);
+            return;
+        }
         const pin = this._pins[this._selectedPinIndex];
-        if (typing || !pin) return;
+        if (!pin) return;
         if ((e.key === 'Delete' || e.key === 'Backspace') && !this._alignOnly) {
             e.preventDefault();
             this._removePin(this._selectedPinIndex);
@@ -1060,6 +1342,7 @@ class ComponentBuilderModal extends LitElement {
         if (!moves[e.key]) return;
         e.preventDefault();
         const [dx, dy] = moves[e.key];
+        this._remember(`nudge-${this._selectedPinIndex}`);
         this._updatePin(this._selectedPinIndex, { x: pin.x + dx, y: pin.y + dy });
     }
 
@@ -1101,9 +1384,23 @@ class ComponentBuilderModal extends LitElement {
         marker.setPointerCapture(e.pointerId);
         // The preview frame grows to fit pins; hold it still while dragging.
         this._frozenBounds = this._previewBounds();
+        this._dragging = true;
+        this._hideLoupe();
+        const startX = e.clientX;
+        const startY = e.clientY;
+        let moved = false;
 
         const onMove = (moveEvent) => {
-            this._updatePin(index, this._pointFromEvent(moveEvent));
+            if (!moved && Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 3) return;
+            if (!moved && !this._alignOnly) this._remember();
+            moved = true;
+            const point = this._pointFromEvent(moveEvent);
+            this._updatePin(index, point);
+            if (!this._alignOnly) {
+                // On touch the finger hides the pin, so the magnifier sits above it.
+                const lift = moveEvent.pointerType === 'touch' ? 60 : 0;
+                this._showLoupe(point, moveEvent.clientX, moveEvent.clientY - lift);
+            }
         };
 
         const onUp = (upEvent) => {
@@ -1112,6 +1409,12 @@ class ComponentBuilderModal extends LitElement {
             marker.removeEventListener('pointerup', onUp);
             marker.removeEventListener('pointercancel', onUp);
             this._frozenBounds = null;
+            this._dragging = false;
+            this._hideLoupe();
+            if (moved && !this._alignOnly && upEvent.type === 'pointerup') {
+                const { snapped, ...point } = this._snapped(this._pointFromEvent(upEvent), upEvent);
+                if (snapped) this._updatePin(index, point);
+            }
             this.requestUpdate();
         };
 
@@ -1360,12 +1663,15 @@ class ComponentBuilderModal extends LitElement {
                 @dragover=${this._onDragOver}
                 @dragleave=${() => { this._dragOver = false; }}
                 @drop=${this._onDrop}>
-                <div class="preview placing" style=${this._previewStyle()} @click=${this._onPreviewClick}>
+                <div class="preview placing" style=${this._previewStyle()} @click=${this._onPreviewClick}
+                    @pointermove=${this._onPreviewHover} @pointerleave=${this._hideLoupe}>
                     <img src=${this._imageUrl} alt="Custom component preview" style=${this._customImageStyle()} />
+                    <span class="ghost-pin" aria-hidden="true"></span>
                     ${this._renderPinMarkers()}
                     ${this._renderSuggestions()}
                     ${start ? html`<span class="row-start" style="left:${(start.x - bounds.x) / bounds.width * 100}%; top:${(start.y - bounds.y) / bounds.height * 100}%;"></span>` : ''}
                 </div>
+                <div class="loupe" aria-hidden="true"><span class="loupe-dot"></span></div>
             </div>
         `;
     }
@@ -1439,8 +1745,36 @@ class ComponentBuilderModal extends LitElement {
                     ${faIcon('upload')} Replace image
                     <input type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg" @change=${this._onFileChange} />
                 </label>
+                <button class="btn" @click=${this._undo} ?disabled=${!this._history?.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">
+                    ${faIcon('rotateLeft')} Undo
+                </button>
+                <button class="btn" @click=${this._redo} ?disabled=${!this._history?.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">Redo</button>
             </div>
-            <p class="pin-hint">${this._imageKind === 'raster' ? 'Click on a pin to add it, and Elera will look for the others like it. ' : 'Click on the image to add a pin. '}Drag a marker to move it, or select it and use the arrow keys (Shift for bigger steps, Delete to remove).</p>
+            <label class="snap-toggle">
+                <input type="checkbox" .checked=${this._snap} @change=${e => { this._snap = e.target.checked; }} />
+                Snap to the centre of each pin (hold Alt to place a pin exactly where you click)
+            </label>
+            <p class="pin-hint">${this._imageKind === 'raster' ? 'Click on a pin to add it, and Elera will look for the others like it. ' : 'Click on the image to add a pin. '}The magnifier shows where the pin will go. Drag a marker to move it, or select it and use the arrow keys (Shift for bigger steps, Delete to remove, Ctrl+Z to undo).</p>
+        `;
+    }
+
+    /** One-click names for the selected pin; naming moves on to the next unnamed pin. */
+    _renderNameBar() {
+        const pin = this._pins[this._selectedPinIndex];
+        if (!pin || this._alignOnly) return '';
+        const used = new Set(this._pins.filter((_, i) => i !== this._selectedPinIndex)
+            .map(other => String(other.name || '').trim().toUpperCase()));
+        const left = this._pins.filter(other => /^PIN\d+$/i.test(String(other.name || '').trim())).length;
+        return html`
+            <div class="name-bar" role="group" aria-label="Name the selected pin">
+                <span class="name-what">Name <strong>${pin.name || 'this pin'}</strong> (the highlighted marker) the way it is printed on the board:</span>
+                ${QUICK_PIN_NAMES.map(name => html`
+                    <button class="chip" ?disabled=${used.has(name)} @click=${() => this._setQuickName(name)}
+                        title=${used.has(name) ? `Another pin is already called ${name}` : `Call this pin ${name}`}>${name}</button>
+                `)}
+                <button class="chip next" @click=${() => this._selectNextPin(1)} title="Select the next pin (Tab)">Next pin ›</button>
+                ${left ? html`<span class="field-hint" style="width:100%">${left} ${left === 1 ? 'pin still has' : 'pins still have'} a placeholder name. Other names can be typed in the pin list.</span>` : ''}
+            </div>
         `;
     }
 
@@ -1501,7 +1835,7 @@ class ComponentBuilderModal extends LitElement {
                                     <span class="looking-text">Looking for pins in the picture…</span>
                                     <button class="btn" @click=${this._cancelScan}>Stop and place pins myself</button></div>`
                                 : this._suggestions ? this._renderSuggestionBar()
-                                : this._notice ? html`<p class="notice">${this._notice}</p>` : ''}
+                                : html`${this._notice ? html`<p class="notice">${this._notice}</p>` : ''}${this._renderNameBar()}`}
                             ${this._renderPreview()}
                             ${this._renderPlacementTools()}
                         </div>
@@ -1539,13 +1873,13 @@ class ComponentBuilderModal extends LitElement {
                                                     ?disabled=${locked}
                                                     placeholder="e.g. VCC"
                                                     @focus=${() => this._selectPin(index)}
-                                                    @input=${e => this._updatePin(index, { name: e.target.value })}
+                                                    @input=${e => { this._remember(`name-${index}`); this._updatePin(index, { name: e.target.value }); }}
                                                 />
                                             </label>
                                             <label class="pin-type-field">
                                                 Type
                                                 <select .value=${pin.type || PIN.SIGNAL} ?disabled=${locked}
-                                                    @change=${e => this._updatePin(index, { type: e.target.value })}>
+                                                    @change=${e => { this._remember(); this._updatePin(index, { type: e.target.value }); }}>
                                                     ${PIN_TYPES.map(type => html`<option value=${type} ?selected=${type === (pin.type || PIN.SIGNAL)}>${PIN_TYPE_LABELS[type] || type}</option>`)}
                                                 </select>
                                             </label>
@@ -1557,7 +1891,7 @@ class ComponentBuilderModal extends LitElement {
                                                     max=${this._imageWidth}
                                                     step=${locked ? '0.01' : '0.1'}
                                                     .value=${String(pin.x)}
-                                                    @change=${e => this._updatePin(index, { x: e.target.value })}
+                                                    @change=${e => { this._remember(); this._updatePin(index, { x: e.target.value }); }}
                                                 />
                                             </label>
                                             <label class="pin-y-field">
@@ -1568,7 +1902,7 @@ class ComponentBuilderModal extends LitElement {
                                                     max=${this._imageHeight}
                                                     step=${locked ? '0.01' : '0.1'}
                                                     .value=${String(pin.y)}
-                                                    @change=${e => this._updatePin(index, { y: e.target.value })}
+                                                    @change=${e => { this._remember(); this._updatePin(index, { y: e.target.value }); }}
                                                 />
                                             </label>
                                             ${locked ? '' : html`
@@ -1604,6 +1938,10 @@ const MAX_IMAGE_CHARS = 1_500_000;
 const MAX_RASTER_SIDE = 1200;
 /** Photos are read for scanning at no more than this many pixels a side. */
 const MAX_SCAN_SIDE = 1200;
+/** Wider than any scrollbar: a frame that grows by less than this keeps its picture size. */
+const SCROLLBAR_ROOM = 24;
+/** How much the magnifier enlarges the picture as shown. */
+const LOUPE_ZOOM = 3.5;
 const SLOW_SCAN_NOTICE = 'This picture is taking too long to scan on this computer, so Elera stopped looking. ' +
     'Click on each pin in the picture to place it, or use Add pin row for a header.';
 
