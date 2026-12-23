@@ -65,9 +65,10 @@ export class PhysicalCircuitStore extends EventTarget {
         this.nextSurfaceId = this.#nextSuffix('breadboard');
     }
 
-    // Automatic wires take the shape the Ortho/Free switch asks for.
+    // Automatic wires always bend at right angles. Ortho/Free only shapes the
+    // next wire the student draws by hand, so switching it changes no wire.
     #routeAll() {
-        return routeAllWires(this.project, { wireMode: this.manualWireMode });
+        return routeAllWires(this.project);
     }
 
     #nextSuffix(prefix) {
@@ -109,7 +110,7 @@ export class PhysicalCircuitStore extends EventTarget {
             const usedRoutes = [...nextRoutes].map(([wireId, points]) => ({ points, wire: wiresById.get(wireId) }));
             for (const wire of this.project.wires) {
                 if (!affected.has(wire.id) && nextRoutes.has(wire.id)) continue;
-                const points = routeWire(this.project, wire, { existingRoutes: usedRoutes, wireMode: this.manualWireMode });
+                const points = routeWire(this.project, wire, { existingRoutes: usedRoutes });
                 if (!points) continue;
                 nextRoutes.set(wire.id, points);
                 usedRoutes.push({ points, wire });
@@ -138,7 +139,7 @@ export class PhysicalCircuitStore extends EventTarget {
         const footprints = structuredClone(routingFootprintsForProject(this.project));
         this.routingInProgress = true;
         this.dispatchEvent(new CustomEvent('routing-change', { detail: { active: true, revision } }));
-        this.routingPromise = this.routingWorker.route(project, footprints, this.manualWireMode)
+        this.routingPromise = this.routingWorker.route(project, footprints)
             .then(routes => {
                 if (revision !== this.routingRevision) return this.routes;
                 this.routes = routes;
@@ -194,8 +195,6 @@ export class PhysicalCircuitStore extends EventTarget {
             for (const wire of next.wires.filter(item => rerouteWireIds.has(item.id))) {
                 const previous = this.routes.get(wire.id);
                 if (!previous?.length) continue;
-                // A straight wire simply follows its part.
-                if (this.manualWireMode === 'freestyle' && wire.route?.mode !== 'manual') continue;
                 const nextFrom = resolveConnectionWorldPoint(next, wire.from);
                 const nextTo = resolveConnectionWorldPoint(next, wire.to);
                 const fromMoved = nextFrom && Math.hypot(previous[0].x - nextFrom.x, previous[0].y - nextFrom.y) > 1e-6;
@@ -323,7 +322,6 @@ export class PhysicalCircuitStore extends EventTarget {
     toggleManualWireMode() {
         this.manualWireMode = this.manualWireMode === 'orthogonal' ? 'freestyle' : 'orthogonal';
         saveEditorPreferences({ ...loadEditorPreferences(), manualWireMode: this.manualWireMode });
-        if (this.project.wires.some(wire => wire.route?.mode !== 'manual')) this.recomputeRoutes();
         this.dispatchEvent(new CustomEvent('settings-change'));
         return this.manualWireMode;
     }

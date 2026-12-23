@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { editableWirePoints, insertWireWaypoint, moveWireSegment, moveWireWaypoint, removeWireWaypoint } from '../src/physical/wire-edit.js';
+import { editableWirePoints, insertWireWaypoint, isOrthogonalRoute, moveWireSegment, moveWireWaypoint, removeWireWaypoint } from '../src/physical/wire-edit.js';
 
 const autoWire = { route: { mode: 'auto', waypoints: [] } };
 const route = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }];
@@ -34,4 +34,9 @@ test('a point can be added to the closest segment and removed again', () => {
     const manualWire = { route: { mode: 'manual', waypoints } };
     const rerouted = [route[0], ...waypoints, route.at(-1)];
     assert.deepEqual(removeWireWaypoint(manualWire, rerouted, 0), [{ x: 10, y: 0 }]);
+});
+
+test('editing keeps a wire in its own shape: right-angled wires stay orthogonal, diagonal ones stay free', () => {
+    assert.equal(isOrthogonalRoute([{ x: 0, y: 0 }, { x: 0, y: 5 }, { x: 8, y: 5 }]), true);
+    assert.equal(isOrthogonalRoute([{ x: 0, y: 0 }, { x: 3, y: 5 }, { x: 8, y: 5 }]), false);
 });

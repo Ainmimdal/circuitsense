@@ -17,12 +17,12 @@ export class RoutingWorkerClient {
         return Boolean(this.worker);
     }
 
-    route(project, footprints = [], wireMode = 'orthogonal') {
+    route(project, footprints = []) {
         if (!this.worker) return Promise.reject(new Error('Routing worker is unavailable.'));
         const id = this.nextId++;
         return new Promise((resolve, reject) => {
             this.pending.set(id, { resolve, reject });
-            this.worker.postMessage({ id, project, footprints, wireMode });
+            this.worker.postMessage({ id, project, footprints });
         });
     }
 
