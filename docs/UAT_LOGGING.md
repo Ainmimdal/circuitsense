@@ -20,6 +20,8 @@ From the moment Elera opens, `src/persistence/activity-log.js` records timestamp
 
 Events are kept in `localStorage` first and uploaded to the Supabase `uat_events` table every few seconds once someone is signed in (events from before sign-in go up with that account). A failed upload stays on the device and retries; a batch sent twice is stored once.
 
+The upload is an upsert that skips duplicates (`ON CONFLICT (session_id, seq) DO NOTHING`), which Postgres only allows when the user can also select the rows. So besides adding their own events, signed-in testers can read their own events (and only their own). Run `supabase/migrations/20261224000000_uat_events_select_own.sql` after `20261218000000_uat_events.sql`; without it every upload is rejected.
+
 ## Task boundaries
 
 `inferUatTask` labels every event with a task:
