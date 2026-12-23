@@ -8,6 +8,7 @@ import { getComponentPropertyDefinitions, validateComponentPropertyValue, visual
 import { canonicalLedColor, LED_COLOR_PROFILES } from '../core/led-resistor.js';
 import { applyVisualProperties, createPartVisualElement } from '../core/visual-adapter.js';
 import { getResistorPackageVisual } from './resistor-variant-elements.js';
+import { describeResistorMounting, planResistorMounting, resistorMountingKind } from '../physical/resistor-mounting.js';
 import { PhysicalCircuitStore, physicalCircuitStore } from '../physical/circuit-store.js';
 import { InteractionController } from '../editor/interaction-controller.js';
 import { pickHole } from '../editor/hole-picking.js';
@@ -414,6 +415,17 @@ class CircuitCanvas extends LitElement {
         .property-checkbox { grid-template-columns: 1fr auto; align-items: center; }
         .property-checkbox input { width: 18px; height: 18px; accent-color: var(--primary-hover); }
         .property-empty { margin: 0; padding: 11px; color: var(--text-muted); font-size: 10px; line-height: 1.5; }
+        .property-mounting { border-top: 1px solid var(--panel-border); }
+        .mounting-switch { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--panel-border); border-radius: 4px; overflow: hidden; }
+        .mounting-switch button {
+            height: 30px; border: 0; color: var(--text-muted); background: var(--ink); cursor: pointer;
+            font: 600 10px/1 var(--font-ui, 'Public Sans', sans-serif);
+        }
+        .mounting-switch button + button { border-left: 1px solid var(--panel-border); }
+        .mounting-switch button.active { color: var(--text); background: var(--primary); }
+        .mounting-switch button:not(.active):not(:disabled):hover { color: var(--text); }
+        .mounting-switch button:disabled { cursor: default; opacity: .55; }
+        .mounting-detail { color: var(--text-muted); font-size: 10px; line-height: 1.45; }
 
         .zoom-controls {
             right: 14px;
@@ -741,8 +753,45 @@ class CircuitCanvas extends LitElement {
                         ${descriptors.map(descriptor => this._renderPropertyField(instance, descriptor, values[descriptor.name]))}
                     </div>
                 ` : html`<p class="property-empty">This component has no editable properties yet.</p>`}
+                ${instance.definitionId === 'resistor' ? this._renderResistorMounting(instance) : ''}
             </aside>
         `;
+    }
+
+    _renderResistorMounting(instance) {
+        const footprint = getFootprintDefinition(instance.footprintId);
+        const mounting = describeResistorMounting(footprint);
+        const plugged = mounting.kind !== 'loose';
+        const option = (kind, label) => html`
+            <button type="button" role="radio" aria-checked=${String(mounting.kind === kind)}
+                class=${mounting.kind === kind ? 'active' : ''} ?disabled=${!plugged}
+                @click=${() => this._setResistorMounting(instance, kind)}>${label}</button>`;
+        return html`
+            <div class="property-fields property-mounting">
+                <div class="property-field">
+                    <span>How it sits</span>
+                    <div class="mounting-switch" role="radiogroup" aria-label="How the resistor sits">
+                        ${option('flat', 'Lying flat')}
+                        ${option('upright', 'Standing up')}
+                    </div>
+                    <small class="mounting-detail">${mounting.detail}</small>
+                </div>
+            </div>
+        `;
+    }
+
+    _setResistorMounting(instance, kind) {
+        const component = this.store.project.components.find(item => item.id === instance.id);
+        const current = getFootprintDefinition(component?.footprintId);
+        if (!component || resistorMountingKind(current) === kind) return;
+        const candidate = planResistorMounting(this.store.project, component, this.interaction.solver, { kind });
+        const changed = Boolean(candidate) && this.store.execute(mountComponentCommand(component.id, candidate));
+        this._status = changed
+            ? (kind === 'upright' ? 'Resistor stood up. Its legs now use two holes side by side.' : 'Resistor laid flat.')
+            : (kind === 'upright'
+                ? 'No room to stand it up here. The hole next to its first leg is taken.'
+                : 'No room to lay it flat here. Move it to a clearer spot first.');
+        this.requestUpdate();
     }
 
     _renderPropertyField(instance, descriptor, value) {
@@ -1596,14 +1645,14 @@ class CircuitCanvas extends LitElement {
 
     _createComponentArtwork(component, footprint = null) {
         const definition = componentLibrary[component.definitionId];
-        const packageVisual = component.definitionId === 'resistor' && footprint?.placementMode === 'breadboard-rigid'
-            ? getResistorPackageVisual(footprint) : null;
+        // Every resistor, plugged in or loose, uses Elera's own artwork so it
+        // keeps one look when it snaps onto the breadboard.
+        const packageVisual = component.definitionId === 'resistor' ? getResistorPackageVisual(footprint) : null;
         let artwork;
         if (packageVisual) {
             artwork = document.createElement(packageVisual.tag);
-            if (packageVisual.tag === 'elera-compact-resistor') {
-                artwork.leadSpanMm = packageVisual.sourceSize.width;
-            }
+            if (packageVisual.leadSpanMm) artwork.leadSpanMm = packageVisual.leadSpanMm;
+            if (packageVisual.viewWidthMm) artwork.viewWidthMm = packageVisual.viewWidthMm;
             applyVisualProperties(artwork, definition, component.properties);
         } else {
             artwork = createPartVisualElement(definition, { instanceProperties: component.properties }) || document.createElement('div');
@@ -1677,8 +1726,7 @@ class CircuitCanvas extends LitElement {
 
     _artworkPlacement(component, footprint, sourceWidth, sourceHeight) {
         const geometry = getComponentGeometry(component.definitionId);
-        const packageVisual = component.definitionId === 'resistor' && footprint?.placementMode === 'breadboard-rigid'
-            ? getResistorPackageVisual(footprint) : null;
+        const packageVisual = component.definitionId === 'resistor' ? getResistorPackageVisual(footprint) : null;
         const nativePins = packageVisual?.nativePins ||
             componentLibrary[component.definitionId]?.visualAdapter?.nativePins || geometry?.native?.pins;
         if (footprint.placementMode === 'free' && footprint.artworkPlacement) {
@@ -2023,8 +2071,7 @@ class CircuitCanvas extends LitElement {
 
     _drawGenericComponent(group, component, footprint) {
         const definition = componentLibrary[component.definitionId];
-        const packageVisual = component.definitionId === 'resistor' && footprint?.placementMode === 'breadboard-rigid'
-            ? getResistorPackageVisual(footprint) : null;
+        const packageVisual = component.definitionId === 'resistor' ? getResistorPackageVisual(footprint) : null;
         const nativeSize = getComponentGeometry(component.definitionId)?.native?.size;
         // Keep the interaction box in the same coordinate system as the DOM
         // artwork. Physical resistor variants intentionally do not use the
@@ -3045,15 +3092,17 @@ class CircuitCanvas extends LitElement {
             let rotated = false;
             if (component?.placement?.type === 'free') {
                 rotated = this.store.execute(rotateFreeComponentCommand(component.id, delta));
+            } else if (component?.placement?.type === 'surface' && component.definitionId === 'resistor') {
+                // R turns the resistor and keeps how it sits. Standing it up or
+                // laying it flat is an explicit choice in the property panel.
+                const desired = ((Number(component.placement.rotation || 0) + delta) % 360 + 360) % 360;
+                const candidate = planResistorMounting(this.store.project, component, this.interaction.solver,
+                    { rotation: desired, turn: true });
+                rotated = Boolean(candidate) && this.store.execute(mountComponentCommand(component.id, candidate));
             } else if (component?.placement?.type === 'surface') {
                 const footprint = getFootprintDefinition(component.footprintId);
                 const desired = ((Number(component.placement.rotation || 0) + delta) % 360 + 360) % 360;
-                const allVariants = footprintsForComponent(component.definitionId);
-                const variants = component.definitionId === 'resistor'
-                    ? (footprint?.visualVariant === 'upright'
-                        ? allVariants.filter(item => item.preferred || item.id === 'axial-4')
-                        : allVariants.filter(item => item.visualVariant === 'upright'))
-                    : [footprint];
+                const variants = [footprint];
                 const surface = this.store.project.surfaces.find(item => item.id === component.placement.surfaceId);
                 const anchorHoleId = component.placement.bindings?.[footprint?.anchorPinId];
                 const anchorWorld = surface && anchorHoleId ? holeWorldPosition(surface, anchorHoleId) : null;
