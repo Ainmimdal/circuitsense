@@ -20,7 +20,7 @@ import { BREADBOARD_COLORS, breadboardArtwork } from '../core/breadboard-artwork
 import { createFullBreadboardSurface, createHalfBreadboardSurface, getSurfaceDefinition, holeWorldPosition, holesInElectricalGroup } from '../physical/breadboard.js';
 import { applyTransform, screenToWorld } from '../physical/geometry.js';
 import { pinExitDirection } from '../physical/routing.js';
-import { editableWirePoints, insertWireWaypoint, moveWireRouteEndpoints, moveWireSegment, moveWireWaypoint, removeWireWaypoint, translateWireRoute } from '../physical/wire-edit.js';
+import { editableWirePoints, insertWireWaypoint, isOrthogonalRoute, moveWireRouteEndpoints, moveWireSegment, moveWireWaypoint, removeWireWaypoint, translateWireRoute } from '../physical/wire-edit.js';
 import { inspectNetAt, inspectWireNet, NET_HOVER_DELAY_MS, resolveNetFocus } from '../physical/net-inspector.js';
 import { WIRE_COLOR_CHOICES } from '../physical/wire-colors.js';
 import { lessonBounds } from '../physical/lessons.js';
@@ -1283,7 +1283,7 @@ class CircuitCanvas extends LitElement {
             ? 'Selection cleared.'
             : this._selectedItemCount() > 1
             ? `${this._selectedItemCount()} items selected. Drag one to move the group; hold Shift to adjust the selection.`
-            : (this.store.manualWireMode === 'orthogonal'
+            : (isOrthogonalRoute(this.store.routes.get(wireId))
                 ? 'Wire selected. Drag it to move its route, or drag a straight section or corner to reshape it.'
                 : 'Wire selected. Drag it to move its route, or drag a point to reshape it.');
         this._refreshSelectionVisuals();
@@ -1330,7 +1330,7 @@ class CircuitCanvas extends LitElement {
                 listening: false,
             }));
             if (!this.preview && this._selectedWireIds.size === 1 && this._selectedComponentIds.size === 0) {
-                if (this.store.manualWireMode === 'orthogonal') this._addWireSegmentHandles(wire, route, line);
+                if (isOrthogonalRoute(route)) this._addWireSegmentHandles(wire, route, line);
                 this._addWireWaypointHandles(wire, route, line);
             }
         }
@@ -1421,7 +1421,7 @@ class CircuitCanvas extends LitElement {
                 event.cancelBubble = true;
                 const target = this._snapWireEditorPoint(handle.position(), route, { pitch: false });
                 const waypoints = moveWireWaypoint(wire, route, waypointIndex, target, {
-                    mode: this.store.manualWireMode,
+                    mode: isOrthogonalRoute(route) ? 'orthogonal' : 'freestyle',
                     snap: false,
                     gridSize: 2.54,
                 });
@@ -1432,7 +1432,7 @@ class CircuitCanvas extends LitElement {
                 const target = this._snapWireEditorPoint(handle.position(), route, { pitch: true });
                 this._clearWireAlignmentGuides();
                 const waypoints = moveWireWaypoint(wire, route, waypointIndex, target, {
-                    mode: this.store.manualWireMode,
+                    mode: isOrthogonalRoute(route) ? 'orthogonal' : 'freestyle',
                     snap: false,
                     gridSize: 2.54,
                 });

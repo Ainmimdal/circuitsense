@@ -105,6 +105,15 @@ export function translateWireRoute(points, { delta, from, to } = {}) {
     return simplify(result);
 }
 
+/**
+ * Whether every leg of a route is horizontal or vertical. Editing keeps a wire
+ * in the shape it already has, whatever the Ortho/Free switch says now.
+ */
+export function isOrthogonalRoute(points) {
+    return (points || []).every((point, index) => index === 0 ||
+        Math.abs(point.x - points[index - 1].x) < 1e-6 || Math.abs(point.y - points[index - 1].y) < 1e-6);
+}
+
 export function editableWirePoints(wire, computedRoute) {
     if (!computedRoute || computedRoute.length < 2) return [];
     // The routed polyline is already the normalized visible geometry. Using raw

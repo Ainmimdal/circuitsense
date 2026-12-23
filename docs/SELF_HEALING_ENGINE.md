@@ -12,7 +12,7 @@ The hand-written flowcharts after the generated block were drawn for the legacy 
 
 <!-- engine-doc-sync:start -->
 > Generated from `ENGINE_CONTRACT.md` by `npm run docs:sync`. Do not edit this block.
-> Contract fingerprint: `6bd1da439a5a`
+> Contract fingerprint: `017aac2decb6`
 
 ## Contract-synchronized command pipeline
 
@@ -125,13 +125,13 @@ flowchart LR
 - **CL-01 — Geometry only.** Clean may alter `waypoints` and route mode. It cannot add/delete wires, change endpoints, nets, colors, jumper types, positions, rotations, mount holes or board topology.
 - **CL-02 — Pin escape.** A wire leaves a non-breadboard header perpendicular to the header edge far enough to clear its component before turning. Source and destination components are excluded from middle-route obstacles.
 - **CL-03 — Fanout.** Adjacent header wires receive distinct lanes before obstacle routing. Clean must not stack multiple segments on the same lane merely because that path is shortest.
-- **CL-04 — Obstacle safety.** Middle segments are orthogonal (in Free mode, straight at any angle, see `CL-10`) and must avoid inflated component bounds. A path crossing a body is invalid, not merely expensive.
+- **CL-04 — Obstacle safety.** Middle segments are orthogonal and must avoid inflated component bounds. A path crossing a body is invalid, not merely expensive.
 - **CL-05 — Breadboard-local routing.** A conductor whose endpoints are holes on the same board stays inside that board, tries a direct segment first, avoids mounted bodies and then chooses the shortest candidate with the fewest points.
 - **CL-06 — Global route cost.** Among valid routes, minimize Manhattan length plus bend cost and a strong near-overlap penalty. Stable net and endpoint order makes the result deterministic.
 - **CL-07 — Failure isolation.** Failure to resolve one conductor's pins preserves its previous path, routes other conductors and reports the failed conductor ID.
 - **CL-08 — Existing nets only.** Route-only operations consume the current semantic wires and may change route intent/derived paths only. They cannot create, delete, merge, split, or retarget a net.
 - **CL-09 — Surface keepout.** Automatic routes treat a breadboard body as a hard obstacle unless the wire has a physical endpoint on that breadboard. Merely having a breadboard in the scene never permits unrelated direct wires to cross it.
-- **CL-10 — Ortho or Free.** Automatic routes follow the toolbar's Ortho/Free switch. In Ortho they bend at right angles. In Free each runs straight from end to end when nothing is in the way, otherwise straight between the corners that keep it clear of parts. Switching reshapes automatic wires at once and leaves hand-shaped wires alone.
+- **CL-10 — Ortho or Free.** The toolbar's Ortho/Free switch shapes only the wires the student draws by hand after switching: right angles in Ortho, straight legs between the clicked points in Free. Automatic routes always bend at right angles. Switching changes no existing wire, and editing a wire keeps the shape it already has.
 
 ### Validation
 
@@ -193,7 +193,7 @@ flowchart LR
 | `CL-03` | Header wires fan into distinct lanes | `src/physical/routing.js` | `test/physical-automation.test.js` |
 | `CL-08` | Route-only operations preserve existing semantic nets | `src/physical/routing.js` | `test/physical-interaction.test.js` |
 | `CL-09` | Unrelated automatic wires route around breadboard bodies | `src/physical/routing.js` | `test/physical-core.test.js` |
-| `CL-10` | Automatic wires follow the Ortho/Free switch | `src/physical/routing.js`, `src/physical/circuit-store.js` | `test/breadboard-arrange.test.js` |
+| `CL-10` | Ortho/Free shapes only new hand-drawn wires | `src/editor/interaction-controller.js`, `src/physical/wire-edit.js`, `src/physical/circuit-store.js` | `test/breadboard-arrange.test.js`, `test/physical-interaction.test.js` |
 | `VAL-01` | Validation is read-only | `src/physical/validation.js` | `test/engine-rules.test.js` |
 | `VAL-04` | Logical checks report shorts, current, voltage, coil-driver, LED polarity/current, pin capability, serial, duplicate-pin, supply and floating-pin findings on the live project | `src/physical/electrical-validation.js`, `src/physical/validation.js` | `test/physical-electrical-validation.test.js` |
 | `VAL-05` | Breadboard legality produces validation findings | `src/physical/validation.js` | `test/physical-core.test.js`, `test/physical-electrical-validation.test.js` |

@@ -889,53 +889,7 @@ function routedContext(context, usedRoutes) {
     return finalizeAutomaticRoute([context.from, context.escape1, ...middle.slice(1, -1), context.escape2, context.to], context);
 }
 
-/** Whether a line at any angle passes through a box. */
-function lineCrossesRect(a, b, rect) {
-    let enter = 0, leave = 1;
-    for (const [from, delta, low, high] of [[a.x, b.x - a.x, rect.left, rect.right], [a.y, b.y - a.y, rect.top, rect.bottom]]) {
-        if (Math.abs(delta) < 1e-9) {
-            if (from <= low || from >= high) return false;
-            continue;
-        }
-        const first = (low - from) / delta, second = (high - from) / delta;
-        enter = Math.max(enter, Math.min(first, second));
-        leave = Math.min(leave, Math.max(first, second));
-    }
-    return leave - enter > 1e-6;
-}
-
-/**
- * Pull a right-angle route tight, the way a real jumper lies: straight from end
- * to end when nothing is in the way, otherwise straight between the corners
- * that keep it clear of the parts.
- */
-function straightenRoute(points, context) {
-    const last = points.length - 1;
-    // A header pin sits inside its board's own clearance, so the line may start
-    // or end there, as long as it leaves the same way the right-angle route does.
-    const leaves = [segmentLength(points[0], points[1]), segmentLength(points[last - 1], points[last])];
-    const clear = (from, to) => {
-        const a = points[from], b = points[to], length = segmentLength(a, b);
-        const skip = [from === 0 && context.fromDirection ? leaves[0] * 1.5 : 0, to === last && context.toDirection ? leaves[1] * 1.5 : 0];
-        if (skip[0] + skip[1] >= length) return to === from + 1;
-        const at = part => ({ x: a.x + (b.x - a.x) * part, y: a.y + (b.y - a.y) * part });
-        const start = at(skip[0] / length), end = at(1 - skip[1] / length);
-        return !context.obstacles.some(obstacle => lineCrossesRect(start, end, obstacle));
-    };
-    const pulled = [points[0]];
-    for (let index = 0; index < last;) {
-        let next = last;
-        while (next > index + 1 && !clear(index, next)) next--;
-        pulled.push(points[next]);
-        index = next;
-    }
-    return pulled;
-}
-
-const shapedRoute = (points, context, wireMode) => (wireMode === 'freestyle' && context.wire.route?.mode !== 'manual' &&
-    points?.length > 2 ? straightenRoute(points, context) : points);
-
-export function routeWire(project, wire, { existingRoutes = [], wireMode = 'orthogonal' } = {}) {
+export function routeWire(project, wire, { existingRoutes = [] } = {}) {
     const snapshot = routingSnapshot(project);
     const context = routeContext(project, wire, snapshot);
     const routed = existingRoutes.map(route => Array.isArray(route)
@@ -946,11 +900,11 @@ export function routeWire(project, wire, { existingRoutes = [], wireMode = 'orth
                 busKey: route.busKey ?? existingContext?.busKey ?? null,
                 busLane: route.busLane ?? existingContext?.busLane ?? null };
         })());
-    return context ? shapedRoute(routedContext(context, routed), context, wireMode) : null;
+    return context ? routedContext(context, routed) : null;
 }
 
-/** Route every wire. In freestyle, automatic wires run straight between their corners instead of at right angles. */
-export function routeAllWires(project, { wireMode = 'orthogonal' } = {}) {
+/** Route every wire. Automatic wires always bend at right angles. */
+export function routeAllWires(project) {
     const routes = new Map(), usedRoutes = [];
     const snapshot = routingSnapshot(project);
     const contexts = (project.wires || []).map((wire, index) => ({ context: routeContext(project, wire, snapshot), index }))
@@ -960,7 +914,7 @@ export function routeAllWires(project, { wireMode = 'orthogonal' } = {}) {
             Math.min(a.context.from.y, a.context.to.y) - Math.min(b.context.from.y, b.context.to.y) || a.index - b.index);
     for (const { context } of contexts) {
         const points = routedContext(context, usedRoutes);
-        routes.set(context.wire.id, shapedRoute(points, context, wireMode));
+        routes.set(context.wire.id, points);
         usedRoutes.push({ points, busKey: context.busKey, busLane: context.busLane });
     }
     return routes;

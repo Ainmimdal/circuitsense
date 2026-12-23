@@ -202,7 +202,7 @@ test('AL-10: quick-added parts sit apart, leave room for resistors and stay off 
     assert.deepEqual(overlapping(store.project), [], 'the added resistors fit in the space that was left');
 });
 
-test('CL-10: in Free mode automatic wires run straight and still go round the parts', () => {
+test('CL-10: switching Ortho/Free changes no existing wire, and Auto Layout stays right-angled in Free', () => {
     const project = emptyBoard();
     ['arduino-uno', 'led', 'potentiometer'].forEach(id => addPart(project, id));
     const store = storeFor(project);
@@ -211,25 +211,16 @@ test('CL-10: in Free mode automatic wires run straight and still go round the pa
     assert.ok([...store.routes.values()].every(straight), 'Ortho keeps right angles');
 
     const corner = store.project.wires[0];
-    const drawn = [{ x: 1, y: 1 }, { x: 1, y: 9 }, { x: 9, y: 9 }];
-    store.setManualRoute(corner.id, drawn);
-    const orthogonal = new Map(store.routes);
+    store.setManualRoute(corner.id, [{ x: 1, y: 1 }, { x: 1, y: 9 }, { x: 9, y: 9 }]);
+    const before = structuredClone([...store.routes]);
+    const wiresBefore = structuredClone(store.project.wires);
     store.toggleManualWireMode();
     assert.equal(store.manualWireMode, 'freestyle');
-    assert.ok([...store.routes].some(([id, points]) => id !== corner.id && !straight(points)), 'Free draws diagonals');
-    assert.deepEqual(store.routes.get(corner.id), orthogonal.get(corner.id), 'a hand-shaped wire keeps its shape');
-    const bodies = componentRoutingObstacles(store.project, { margin: 0 });
-    for (const [id, points] of store.routes) {
-        if (id === corner.id) continue;
-        assert.ok(points.length <= orthogonal.get(id).length, `${id} has no extra corners`);
-        const wire = store.project.wires.find(item => item.id === id);
-        const own = [wire.from.componentId, wire.to.componentId];
-        for (const { a, b } of routeSegments(points)) for (let step = 0; step <= 40; step++) {
-            const point = { x: a.x + (b.x - a.x) * step / 40, y: a.y + (b.y - a.y) * step / 40 };
-            const hit = bodies.find(body => !own.includes(body.id) && point.x > body.left && point.x < body.right && point.y > body.top && point.y < body.bottom);
-            assert.equal(hit, undefined, `${id} crosses ${hit?.id}`);
-        }
-    }
+    assert.deepEqual([...store.routes], before, 'every wire keeps its shape');
+    assert.deepEqual(store.project.wires, wiresBefore, 'and its saved route');
+
+    autoLayoutPhysicalStore(store);
+    assert.ok([...store.routes.values()].every(straight), 'automatic wires stay right-angled in Free');
     store.toggleManualWireMode();
-    assert.ok([...store.routes].every(([id, points]) => id === corner.id || straight(points)), 'and Ortho puts them back');
+    assert.equal(store.manualWireMode, 'orthogonal');
 });
