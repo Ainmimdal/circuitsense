@@ -73,6 +73,13 @@ export const TOUR_STEPS = Object.freeze([
         folded: 'On this screen size it is in the More menu.',
     }),
     Object.freeze({
+        id: 'auto-layout',
+        targets: ['auto-layout', 'more'],
+        title: 'Auto Layout or Auto Wire?',
+        body: 'Auto Layout moves your parts into neat places on the breadboard, then wires them. Pick Auto Wire to keep parts where you put them, and Auto Layout to let Elera place them.',
+        folded: 'On this screen size it is in the More menu.',
+    }),
+    Object.freeze({
         id: 'clean',
         targets: ['clean', 'more'],
         title: 'Clean up messy wires',

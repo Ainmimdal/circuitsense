@@ -960,7 +960,7 @@ class CircuitApp extends LitElement {
             <button class="toolbar-btn btn-action" @click=${this._cleanupWires} title="Clean wire routes" data-fold="routes" data-tour="clean"><span class="icon">${faIcon('wrench')}</span>Clean</button>
             <button class="toolbar-btn btn-action" @click=${this._resetWires} title="Return all wires to automatic routing" data-fold="routes"><span class="icon">${faIcon('rotateLeft')}</span>Reset wires</button>
             <button class="toolbar-btn btn-action" @click=${this._autoWireAll} title="Auto Wire" data-tour="auto-wire"><span class="icon">${faIcon('bolt')}</span>Auto Wire</button>
-            <button class="toolbar-btn btn-action" @click=${this._autoLayoutAll} title="Auto Layout"><span class="icon">${faIcon('wand')}</span>Auto Layout</button>
+            <button class="toolbar-btn btn-action" @click=${this._autoLayoutAll} title="Auto Layout" data-tour="auto-layout"><span class="icon">${faIcon('wand')}</span>Auto Layout</button>
           </div>
           <div class="mode-group" aria-label="Persistent editor modes">${this._renderModeControls()}</div>
           <details class="mode-overflow">
