@@ -1,5 +1,6 @@
 import { componentWorldTransform, resolveConnectionWorldPoint } from './model.js';
-import { normalizeDegrees } from './geometry.js';
+import { normalizeDegrees, rotatePoint } from './geometry.js';
+import { defaultFootprintForComponent, getFootprintDefinition } from './footprints.js';
 import { pinExitDirection } from './routing.js';
 import { moveWireRouteEndpoints, translateWireRoute } from './wire-edit.js';
 import { getComponentDef } from '../component-library.js';
@@ -251,7 +252,27 @@ export function rotateFreeComponentCommand(componentId, delta = 90) {
             const component = project.components.find(item => item.id === componentId);
             if (!component) throw new Error(`Unknown component ${componentId}.`);
             if (component.placement?.type !== 'free') throw new Error('Mounted components must use a legal breadboard rotation.');
-            component.placement.rotation = normalizeDegrees((component.placement.rotation || 0) + Number(delta || 0));
+            const before = normalizeDegrees(component.placement.rotation || 0);
+            const after = normalizeDegrees(before + Number(delta || 0));
+            // Turn the part about the middle of its body, not its local origin
+            // (the top-left corner for custom parts), so it spins in place.
+            const footprint = getFootprintDefinition(component.footprintId)
+                || defaultFootprintForComponent(component.definitionId);
+            const bounds = footprint?.routingBounds;
+            if (bounds && [bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) {
+                const center = {
+                    x: bounds.x + bounds.width / 2,
+                    y: bounds.y + bounds.height / 2,
+                };
+                const was = rotatePoint(center, before);
+                const now = rotatePoint(center, after);
+                const position = component.placement.position || { x: 0, y: 0 };
+                component.placement.position = {
+                    x: Number(position.x || 0) + was.x - now.x,
+                    y: Number(position.y || 0) + was.y - now.y,
+                };
+            }
+            component.placement.rotation = after;
             for (const wire of project.wires.filter(item => [item.from, item.to].some(ref =>
                 ref?.type === 'component-pin' && ref.componentId === componentId))) {
                 wire.route = { mode: 'auto', waypoints: [] };
