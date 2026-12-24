@@ -1416,6 +1416,8 @@ class CircuitCanvas extends LitElement {
                 hitStrokeWidth: 2.2 / this.camera.zoom,
             });
             handle.setAttrs({ wireId: wire.id, segmentIndex });
+            // The preview repositions every handle, so remember where the pointer dragged this one.
+            let dragPoint = null;
             handle.on('mouseenter', () => {
                 this.stage.container().style.cursor = horizontal ? 'ns-resize' : 'ew-resize';
             });
@@ -1423,7 +1425,8 @@ class CircuitCanvas extends LitElement {
             handle.on('click tap', event => { event.cancelBubble = true; });
             handle.on('dragmove', event => {
                 event.cancelBubble = true;
-                const target = this._snapWireEditorPoint(handle.position(), route, { pitch: false });
+                dragPoint = handle.position();
+                const target = this._snapWireEditorPoint(dragPoint, route, { pitch: false });
                 const waypoints = moveWireSegment(wire, route, segmentIndex, target, {
                     snap: false, gridSize: 2.54,
                 });
@@ -1431,7 +1434,7 @@ class CircuitCanvas extends LitElement {
             });
             handle.on('dragend', event => {
                 event.cancelBubble = true;
-                const target = this._snapWireEditorPoint(handle.position(), route, { pitch: true });
+                const target = this._snapWireEditorPoint(dragPoint || handle.position(), route, { pitch: true });
                 this._clearWireAlignmentGuides();
                 const waypoints = moveWireSegment(wire, route, segmentIndex, target, {
                     snap: false, gridSize: 2.54,
@@ -1463,12 +1466,15 @@ class CircuitCanvas extends LitElement {
                 hitStrokeWidth: 2.3 / this.camera.zoom,
             });
             handle.setAttrs({ wireId: wire.id, waypointIndex });
+            // The preview repositions every handle, so remember where the pointer dragged this one.
+            let dragPoint = null;
             handle.on('mouseenter', () => { this.stage.container().style.cursor = 'move'; });
             handle.on('mouseleave', () => { this.stage.container().style.cursor = ''; });
             handle.on('click tap', event => { event.cancelBubble = true; });
             handle.on('dragmove', event => {
                 event.cancelBubble = true;
-                const target = this._snapWireEditorPoint(handle.position(), route, { pitch: false });
+                dragPoint = handle.position();
+                const target = this._snapWireEditorPoint(dragPoint, route, { pitch: false });
                 const waypoints = moveWireWaypoint(wire, route, waypointIndex, target, {
                     mode: isOrthogonalRoute(route) ? 'orthogonal' : 'freestyle',
                     snap: false,
@@ -1478,7 +1484,7 @@ class CircuitCanvas extends LitElement {
             });
             handle.on('dragend', event => {
                 event.cancelBubble = true;
-                const target = this._snapWireEditorPoint(handle.position(), route, { pitch: true });
+                const target = this._snapWireEditorPoint(dragPoint || handle.position(), route, { pitch: true });
                 this._clearWireAlignmentGuides();
                 const waypoints = moveWireWaypoint(wire, route, waypointIndex, target, {
                     mode: isOrthogonalRoute(route) ? 'orthogonal' : 'freestyle',
