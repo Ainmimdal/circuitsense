@@ -17,7 +17,7 @@ function memoryStorage(initial = {}) {
 test('the tour points at the real controls a beginner needs first, briefly', () => {
     assert.deepEqual(TOUR_STEPS.map(step => step.id), [
         'parts', 'canvas', 'wire', 'reshape', 'colour', 'select', 'view', 'controls',
-        'auto-wire', 'clean', 'checks', 'code', 'ai', 'learn', 'help',
+        'auto-wire', 'auto-layout', 'clean', 'checks', 'code', 'ai', 'learn', 'help',
     ]);
     for (const step of TOUR_STEPS) {
         assert.ok(step.targets.length >= 1, step.id);
