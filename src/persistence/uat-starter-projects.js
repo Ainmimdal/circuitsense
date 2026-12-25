@@ -62,9 +62,9 @@ export const UAT_STARTER_PROJECTS = [
                     placement: {
                         type: 'surface',
                         surfaceId: 'breadboard-1',
-                        rotation: 180,
+                        rotation: 0,
                         bindings: {
-                            C: 'G10',
+                            C: 'G8',
                             A: 'G9'
                         }
                     }

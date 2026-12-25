@@ -14,6 +14,7 @@ import {
 import { getSurfaceDefinition } from '../src/physical/breadboard.js';
 import { validatePhysicalProject } from '../src/physical/validation.js';
 import { getLesson, listLessons } from '../src/lessons/catalog.js';
+import { UAT_STARTER_PROJECTS } from '../src/persistence/uat-starter-projects.js';
 
 function part(id, definitionId) {
     return createComponentInstance({ id, definitionId, footprintId: defaultFootprintForComponent(definitionId).id });
@@ -170,9 +171,19 @@ test('every step has a close-up area inside the circuit that contains what it pl
     }
 });
 
-// Blink with the LED turned to point up (rotation 0) instead of down: the long
-// leg stays in the resistor's column 9 and the short leg moves to column 8.
-function blinkWithLed(bindings, rotation = 0) {
+test('every LED in the lessons and UAT starters stands dome up, like the part picture', () => {
+    const projects = [...listLessons().map(lesson => [lesson.id, lesson.build()]), ...UAT_STARTER_PROJECTS.map(item => [item.task, item.data])];
+    for (const [name, project] of projects) {
+        for (const led of project.components.filter(component => component.definitionId === 'led' && component.placement.type === 'surface')) {
+            // Rotation 0 keeps the dome above the legs; 180 would hang it over the resistor below.
+            assert.equal(led.placement.rotation, 0, `${name}: ${led.id}`);
+        }
+    }
+});
+
+// Blink with the LED turned to point down (rotation 180) instead of up: the long
+// leg stays in the resistor's column 9 and the short leg moves to column 10.
+function blinkWithLed(bindings, rotation = 180) {
     const target = getLesson('blink').build();
     const current = structuredClone(target);
     current.wires = [];
@@ -191,8 +202,8 @@ function assertFootprintFits(project, component) {
     }
 }
 
-test('an LED pointing up but wired the same way completes the Blink LED step', () => {
-    const { target, current, steps, led } = blinkWithLed({ C: 'G8', A: 'G9' });
+test('an LED pointing down but wired the same way completes the Blink LED step', () => {
+    const { target, current, steps, led } = blinkWithLed({ C: 'G10', A: 'G9' });
     assertFootprintFits(current, led);
     const step = steps.find(item => item.id === led.id);
     assert.equal(isLessonStepComplete(step, target, current), true);
@@ -200,27 +211,27 @@ test('an LED pointing up but wired the same way completes the Blink LED step', (
     assert.equal(lessonProgress(steps, target, current), steps.indexOf(step) + 1);
 });
 
-test('Blink can be finished by hand with the LED pointing up', () => {
-    const { target, current, steps } = blinkWithLed({ C: 'G8', A: 'G9' });
+test('Blink can be finished by hand with the LED pointing down', () => {
+    const { target, current, steps } = blinkWithLed({ C: 'G10', A: 'G9' });
     const surfaceId = target.surfaces[0].id;
     const ledGround = steps.find(item => item.id === 'w-led-gnd');
-    // The ground wire's step follows the short leg to column 8.
-    assert.match(lessonStepTitle(ledGround, target, current), /^Wire column 8 \(the red LED's short leg\) to the bottom blue − rail$/);
+    // The ground wire's step follows the short leg to column 10.
+    assert.match(lessonStepTitle(ledGround, target, current), /^Wire column 10 \(the red LED's short leg\) to the bottom blue − rail$/);
     assert.equal(lessonStepTitle(steps.find(item => item.id === 'w-sig'), target, current), steps.find(item => item.id === 'w-sig').title);
     const ghost = lessonStepGhost(ledGround, target, current);
-    assert.deepEqual(ghost.from, resolveConnectionWorldPoint(current, surfaceHoleRef(surfaceId, 'J8')));
+    assert.deepEqual(ghost.from, resolveConnectionWorldPoint(current, surfaceHoleRef(surfaceId, 'J10')));
 
     current.wires.push(wire('a', componentPinRef('uno', 'GND.1'), surfaceHoleRef(surfaceId, 'BN2')));
-    current.wires.push(wire('b', surfaceHoleRef(surfaceId, 'I8'), surfaceHoleRef(surfaceId, 'BN9')));
+    current.wires.push(wire('b', surfaceHoleRef(surfaceId, 'I10'), surfaceHoleRef(surfaceId, 'BN9')));
     current.wires.push(wire('c', componentPinRef('uno', '13'), surfaceHoleRef(surfaceId, 'J5')));
     assert.equal(lessonProgress(steps, target, current), steps.length);
-    // The same wire to the reference's column 10 goes nowhere now, so it does not count.
-    current.wires[1] = wire('b', surfaceHoleRef(surfaceId, 'J10'), surfaceHoleRef(surfaceId, 'BN9'));
+    // The same wire to the reference's column 8 goes nowhere now, so it does not count.
+    current.wires[1] = wire('b', surfaceHoleRef(surfaceId, 'J8'), surfaceHoleRef(surfaceId, 'BN9'));
     assert.equal(lessonProgress(steps, target, current), steps.indexOf(ledGround));
 });
 
-test('show me finishes Blink after the LED was placed pointing up', () => {
-    const { target, current, steps } = blinkWithLed({ C: 'G8', A: 'G9' });
+test('show me finishes Blink after the LED was placed pointing down', () => {
+    const { target, current, steps } = blinkWithLed({ C: 'G10', A: 'G9' });
     let counter = 0;
     const ids = { surface: () => `bb-${++counter}`, component: () => `part-${++counter}`, wire: () => `wire-${++counter}` };
     for (let index = lessonProgress(steps, target, current); index < steps.length; index = lessonProgress(steps, target, current)) {
@@ -233,10 +244,10 @@ test('show me finishes Blink after the LED was placed pointing up', () => {
     assert.deepEqual(errors.map(item => item.id), []);
 });
 
-test('an LED pointing up the wrong way round, or with its legs shorted, still fails', () => {
+test('an LED pointing down the wrong way round, or with its legs shorted, still fails', () => {
     for (const [bindings, rotation] of [
-        [{ C: 'G9', A: 'G10' }, 0], // short leg in the resistor's column
-        [{ C: 'G10', A: 'G11' }, 0], // short leg where the reference has it, long leg away from the resistor
+        [{ C: 'G9', A: 'G8' }, 180], // short leg in the resistor's column
+        [{ C: 'G8', A: 'G7' }, 180], // short leg where the reference has it, long leg away from the resistor
         [{ C: 'F9', A: 'G9' }, 90], // both legs in one strip
     ]) {
         const { target, current, steps, led } = blinkWithLed(bindings, rotation);
@@ -248,12 +259,12 @@ test('an LED pointing up the wrong way round, or with its legs shorted, still fa
 
 test('a turned part cannot move a leg into a strip the lesson uses for something else', () => {
     const target = getLesson('blink').build();
-    // Pretend the lesson also runs a wire into column 8, so the short leg has nowhere free to go there.
-    target.wires.push(wire('extra', surfaceHoleRef(target.surfaces[0].id, 'J8'), surfaceHoleRef(target.surfaces[0].id, 'BP5')));
+    // Pretend the lesson also runs a wire into column 10, so the short leg has nowhere free to go there.
+    target.wires.push(wire('extra', surfaceHoleRef(target.surfaces[0].id, 'J10'), surfaceHoleRef(target.surfaces[0].id, 'BP5')));
     const current = structuredClone(target);
     current.wires = [];
     const led = current.components.find(component => component.definitionId === 'led');
-    led.placement = { ...led.placement, rotation: 0, bindings: { C: 'G8', A: 'G9' } };
+    led.placement = { ...led.placement, rotation: 180, bindings: { C: 'G10', A: 'G9' } };
     const step = buildLessonSteps(target).find(item => item.id === led.id);
     assert.equal(isLessonStepComplete(step, target, current), false);
 });
@@ -265,7 +276,7 @@ test('the course starts with the two Start here lessons, and Blink keeps its id 
     const blinkSteps = buildLessonSteps(getLesson('blink').build()).map(step => step.title);
     assert.deepEqual(blinkSteps, [
         'Place the breadboard', 'Place the Arduino Uno', 'Place the resistor', 'Place the red LED',
-        'Wire Arduino GND to the bottom blue − rail', "Wire column 10 (the red LED's short leg) to the bottom blue − rail",
+        'Wire Arduino GND to the bottom blue − rail', "Wire column 8 (the red LED's short leg) to the bottom blue − rail",
         'Wire Arduino pin 13 to column 5 (the resistor)',
     ]);
 });

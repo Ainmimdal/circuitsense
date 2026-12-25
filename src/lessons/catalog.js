@@ -28,9 +28,10 @@ function mounted(id, definitionId, footprintId, rotation, bindings, properties =
     return { id, definitionId, footprintId, properties, placement: { type: 'surface', surfaceId: BOARD, rotation, bindings } };
 }
 
-// LED with its anode on the left (rotation 180 puts A one column left of C).
+// LED standing dome up (rotation 0): the short leg (C) is one column left of
+// the long leg (A), as on the part picture, so the dome never points down.
 function led(id, color, anodeHole, cathodeHole) {
-    return mounted(id, 'led', 'led-2.54', 180, { C: cathodeHole, A: anodeHole }, { color });
+    return mounted(id, 'led', 'led-2.54', 0, { C: cathodeHole, A: anodeHole }, { color });
 }
 
 function resistor(id, from, to, value = '220') {
@@ -150,7 +151,7 @@ const LESSONS = [
         ],
         notes: {
             r1: 'Its left leg goes in column 5 and its right leg in column 9. The resistor joins those two columns.',
-            led: 'The long leg (+) shares column 9 with the resistor, so they are connected. The short leg goes in column 10.',
+            led: 'The long leg (+) shares column 9 with the resistor, so they are connected. The short leg goes in column 8.',
             'w-5v': 'Bring 5V onto the red + rail. Now every hole along that rail has power.',
             'w-rail-r': 'Take power from anywhere on the + rail into column 5, where the resistor\'s left leg is.',
             'w-gnd': 'Connect GND to the blue − rail, so every hole on it leads back to GND.',
@@ -164,12 +165,12 @@ const LESSONS = [
             next: 'Next: Blink uses the same circuit, but lets code switch the LED on and off.',
         },
         build: () => project(
-            [resistor('r1', 'H5', 'H9'), led('led', 'red', 'G9', 'G10')],
+            [resistor('r1', 'H5', 'H9'), led('led', 'red', 'G9', 'G8')],
             [
                 powerRail(),
                 wire('w-rail-r', hole('BP5'), hole('J5'), POWER),
                 groundRail(),
-                wire('w-led-gnd', hole('J10'), hole('BN9'), GROUND),
+                wire('w-led-gnd', hole('J8'), hole('BN7'), GROUND),
             ],
         ),
     },
@@ -203,8 +204,8 @@ void loop() {
 }`,
         challenge: 'Change both delays to 200 to make a fast strobe.',
         build: () => project(
-            [resistor('r1', 'H5', 'H9'), led('led', 'red', 'G9', 'G10')],
-            [groundRail(), wire('w-led-gnd', hole('J10'), hole('BN9'), GROUND), wire('w-sig', pin('uno', '13'), hole('J5'), '#22d3ee')],
+            [resistor('r1', 'H5', 'H9'), led('led', 'red', 'G9', 'G8')],
+            [groundRail(), wire('w-led-gnd', hole('J8'), hole('BN7'), GROUND), wire('w-sig', pin('uno', '13'), hole('J5'), '#22d3ee')],
         ),
     },
     {
@@ -239,10 +240,10 @@ void loop() {
 }`,
         challenge: 'Make each press toggle the LED instead of holding it on.',
         build: () => project(
-            [resistor('r1', 'H5', 'H9'), led('led', 'green', 'G9', 'G10'), button('btn', 22)],
+            [resistor('r1', 'H5', 'H9'), led('led', 'green', 'G9', 'G8'), button('btn', 22)],
             [
                 groundRail(),
-                wire('w-led-gnd', hole('J10'), hole('BN9'), GROUND),
+                wire('w-led-gnd', hole('J8'), hole('BN7'), GROUND),
                 wire('w-btn-gnd', hole('J20'), hole('BN17'), GROUND),
                 wire('w-sig', pin('uno', '13'), hole('J5'), '#22d3ee'),
                 wire('w-btn', pin('uno', '2'), hole('J22'), '#facc15'),
@@ -288,15 +289,15 @@ void loop() {
         challenge: 'Add a pedestrian button that shortens the green light.',
         build: () => project(
             [
-                resistor('r-red', 'H1', 'H5'), led('led-red', 'red', 'G5', 'G6'),
-                resistor('r-yellow', 'H9', 'H13'), led('led-yellow', 'yellow', 'G13', 'G14'),
-                resistor('r-green', 'H17', 'H21'), led('led-green', 'green', 'G21', 'G22'),
+                resistor('r-red', 'H1', 'H5'), led('led-red', 'red', 'G5', 'G4'),
+                resistor('r-yellow', 'H9', 'H13'), led('led-yellow', 'yellow', 'G13', 'G12'),
+                resistor('r-green', 'H17', 'H21'), led('led-green', 'green', 'G21', 'G20'),
             ],
             [
                 groundRail(),
-                wire('w-red-gnd', hole('J6'), hole('BN5'), GROUND),
-                wire('w-yellow-gnd', hole('J14'), hole('BN11'), GROUND),
-                wire('w-green-gnd', hole('J22'), hole('BN18'), GROUND),
+                wire('w-red-gnd', hole('J4'), hole('BN4'), GROUND),
+                wire('w-yellow-gnd', hole('J12'), hole('BN11'), GROUND),
+                wire('w-green-gnd', hole('J20'), hole('BN17'), GROUND),
                 wire('w-red', pin('uno', '10'), hole('J1'), '#f87171'),
                 wire('w-yellow', pin('uno', '9'), hole('J9'), '#facc15'),
                 wire('w-green', pin('uno', '8'), hole('J17'), '#34d399'),
@@ -335,14 +336,14 @@ void loop() {
         challenge: 'Print the reading with Serial.println and watch it in the Serial Monitor.',
         build: () => project(
             [
-                resistor('r1', 'H5', 'H9'), led('led', 'yellow', 'G9', 'G10'),
+                resistor('r1', 'H5', 'H9'), led('led', 'yellow', 'G9', 'G8'),
                 mounted('pot', 'potentiometer', 'pot-linear-3', 0, { GND: 'G24', SIG: 'G25', VCC: 'G26' }),
             ],
             [
                 powerRail(), groundRail(),
                 wire('w-pot-5v', hole('J26'), hole('BP21'), POWER),
                 wire('w-pot-gnd', hole('J24'), hole('BN19'), GROUND),
-                wire('w-led-gnd', hole('J10'), hole('BN9'), GROUND),
+                wire('w-led-gnd', hole('J8'), hole('BN7'), GROUND),
                 wire('w-sig', pin('uno', '9'), hole('J5'), '#22d3ee'),
                 wire('w-pot-sig', pin('uno', 'A0'), hole('J25'), '#a78bfa'),
             ],
@@ -423,12 +424,12 @@ void loop() {
 }`,
         challenge: 'Fade the LED in gradually with analogWrite instead of switching it.',
         build: () => project(
-            [resistor('r1', 'H5', 'H9'), led('led', 'white', 'G9', 'G10'), free('ldr', 'photoresistor-sensor', 128, 34)],
+            [resistor('r1', 'H5', 'H9'), led('led', 'white', 'G9', 'G8'), free('ldr', 'photoresistor-sensor', 128, 34)],
             [
                 powerRail(), groundRail(),
                 wire('w-ldr-5v', pin('ldr', 'VCC'), hole('BP24'), POWER),
                 wire('w-ldr-gnd', pin('ldr', 'GND'), hole('BN24'), GROUND),
-                wire('w-led-gnd', hole('J10'), hole('BN9'), GROUND),
+                wire('w-led-gnd', hole('J8'), hole('BN7'), GROUND),
                 wire('w-sig', pin('uno', '9'), hole('J5'), '#22d3ee'),
                 wire('w-ldr-ao', pin('ldr', 'AO'), pin('uno', 'A0'), '#38bdf8'),
             ],
@@ -474,12 +475,12 @@ void loop() {
 }`,
         challenge: 'Add a buzzer that beeps faster as the object gets closer.',
         build: () => project(
-            [resistor('r1', 'H5', 'H9'), led('led', 'red', 'G9', 'G10'), free('sonar', 'hc-sr04', 128, 30)],
+            [resistor('r1', 'H5', 'H9'), led('led', 'red', 'G9', 'G8'), free('sonar', 'hc-sr04', 128, 30)],
             [
                 powerRail(), groundRail(),
                 wire('w-sonar-5v', pin('sonar', 'VCC'), hole('BP24'), POWER),
                 wire('w-sonar-gnd', pin('sonar', 'GND'), hole('BN24'), GROUND),
-                wire('w-led-gnd', hole('J10'), hole('BN9'), GROUND),
+                wire('w-led-gnd', hole('J8'), hole('BN7'), GROUND),
                 wire('w-sig', pin('uno', '9'), hole('J5'), '#22d3ee'),
                 wire('w-trig', pin('sonar', 'TRIG'), pin('uno', '7'), '#f97316'),
                 wire('w-echo', pin('sonar', 'ECHO'), pin('uno', '6'), '#a78bfa'),
