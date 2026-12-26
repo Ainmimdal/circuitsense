@@ -107,3 +107,11 @@ test('the example project file matches the amplifier build', async () => {
     assert.deepEqual(file, JSON.parse(JSON.stringify(buildGuitarAmpProject())),
         'Run node scripts/build-guitar-amp.mjs to refresh public/examples/guitar-amp.json.');
 });
+
+test('a newer revision of a project part replaces the copy on this device', () => {
+    const jack = getComponentDef(GUITAR_AMP_PARTS.jack.id);
+    installProjectParts({ properties: { customParts: [{ ...jack, revision: 1, description: 'old' }] } });
+    assert.notEqual(getComponentDef(jack.id).description, 'old');
+    installProjectParts({ properties: { customParts: [{ ...jack, revision: 99, description: 'newer' }] } });
+    assert.equal(getComponentDef(jack.id).description, 'newer');
+});

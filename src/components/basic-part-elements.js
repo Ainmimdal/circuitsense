@@ -31,11 +31,14 @@ class CeramicCapacitorElement extends LitElement {
     static styles = sharedStyles;
     get pinInfo() { return [{ name: '1', x: 9.6, y: 42, signals: [] }, { name: '2', x: 19.2, y: 42, signals: [] }]; }
     render() {
+        // A disc capacitor: the legs leave the disc close together and kink out to the 2.54 mm pitch.
         return html`<svg width="28.8" height="44" viewBox="0 0 28.8 44" role="img" aria-label="Ceramic capacitor">
-            ${legs([9.6, 19.2], 20, 42)}
-            <ellipse cx="14.4" cy="13" rx="11.5" ry="10.5" fill="#d98a2b" stroke="#9c5d12" stroke-width=".8" />
-            <ellipse cx="11" cy="9" rx="5" ry="3.4" fill="#fff" opacity=".22" />
-            <text x="14.4" y="16.2" text-anchor="middle" font-family="Arial, sans-serif" font-size="7.5" font-weight="700" fill="#4a2a05">104</text>
+            <path d="M12.2 19V24.5L9.6 28V42M16.6 19V24.5L19.2 28V42" fill="none" stroke=${LEG} stroke-width="1.6"
+                stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M10.6 18.5Q12.2 24.5 13.8 18.5ZM15 18.5Q16.6 24.5 18.2 18.5Z" fill="#c9761f" />
+            <ellipse cx="14.4" cy="11.6" rx="11.6" ry="9.6" fill="#d98a2b" stroke="#a35f14" stroke-width=".7" />
+            <ellipse cx="10.4" cy="7.6" rx="4.6" ry="2.6" fill="#fff" opacity=".2" />
+            <text x="14.4" y="14.4" text-anchor="middle" font-family="Arial, sans-serif" font-size="7" font-weight="700" fill="#5a3306">104</text>
         </svg>`;
     }
 }
@@ -44,14 +47,19 @@ class ElectrolyticCapacitorElement extends LitElement {
     static styles = sharedStyles;
     get pinInfo() { return [{ name: '+', x: 9.6, y: 50, signals: [] }, { name: '-', x: 19.2, y: 50, signals: [] }]; }
     render() {
+        // A radial can about two pitches wide, standing on short legs; the + leg is the longer one.
         return html`<svg width="28.8" height="52" viewBox="0 0 28.8 52" role="img" aria-label="Electrolytic capacitor">
-            ${legs([9.6, 19.2], 32, 50)}
-            <rect x="2.4" y="1" width="24" height="33" rx="3" fill="#1f3b73" stroke="#122449" stroke-width=".8" />
-            <rect x="2.9" y="1.5" width="4" height="32" rx="2" fill="#fff" opacity=".18" />
+            ${legs([9.6], 38, 50)}
+            ${legs([19.2], 38, 47)}
+            <rect x="7" y="36" width="14.8" height="3" rx="1" fill="#2a2a2c" />
+            <rect x="4" y="2" width="20.8" height="35" rx="2.6" fill="#24467f" />
+            <rect x="4" y="2" width="20.8" height="3.2" rx="1.6" fill="#8e9aab" />
+            <rect x="4" y="7.6" width="20.8" height="1" fill="#18325e" />
             <!-- The pale stripe marks the negative leg, as on the real part. -->
-            <rect x="18.4" y="1.4" width="6" height="32.2" fill="#c9d3e6" />
-            ${[7, 15, 23].map(y => svg`<rect x="19.9" y=${y} width="3" height="1.3" fill="#1f3b73" />`)}
-            <text x="9.6" y="46" text-anchor="middle" font-family="Arial, sans-serif" font-size="7" font-weight="700" fill="#e11d48">+</text>
+            <rect x="17.4" y="5.2" width="5.6" height="31.4" fill="#d6dce6" />
+            ${[12, 19, 26].map(y => svg`<rect x="18.8" y=${y} width="2.8" height="1.1" rx=".4" fill="#24467f" />`)}
+            <rect x="6" y="5.2" width="2" height="31" rx="1" fill="#fff" opacity=".14" />
+            <text x="5.2" y="47.5" text-anchor="middle" font-family="Arial, sans-serif" font-size="6.5" font-weight="700" fill="#e11d48">+</text>
         </svg>`;
     }
 }

@@ -2038,35 +2038,42 @@ class CircuitCanvas extends LitElement {
         const pins = footprint.pins.map(pin => ({ ...pin, ...projectFootprintPoint(footprint, pin) }));
         const xs = pins.map(pin => pin.x);
         const ys = pins.map(pin => pin.y);
-        const left = Math.min(...xs) - footprint.pitch / 2;
-        const right = Math.max(...xs) + footprint.pitch / 2;
+        const left = Math.min(...xs) - footprint.pitch / 2 + .18;
+        const right = Math.max(...xs) + footprint.pitch / 2 - .18;
         const topPins = Math.min(...ys);
         const bottomPins = Math.max(...ys);
-        const bodyTop = topPins + Math.min(1.15, footprint.rowSpacing * .2);
-        const bodyBottom = bottomPins - Math.min(1.15, footprint.rowSpacing * .2);
+        // A real DIP body is 6.35 mm across between its two 7.62 mm rows of legs.
+        const inset = Math.max(.3, (footprint.rowSpacing - 6.35) / 2);
+        const bodyTop = topPins + inset;
+        const bodyBottom = bottomPins - inset;
         for (const pin of pins) {
-            const bodyY = Math.abs(pin.y - topPins) < .001 ? bodyTop : bodyBottom;
-            group.add(new Konva.Line({
-                points: [pin.x, pin.y, pin.x, bodyY], stroke: '#d4d4d8', strokeWidth: .55, listening: false,
+            const towardBody = Math.abs(pin.y - topPins) < .001 ? 1 : -1;
+            const bodyY = towardBody > 0 ? bodyTop : bodyBottom;
+            // Leg: a wide shoulder at the body, narrowing to the part that goes into the hole.
+            group.add(new Konva.Rect({
+                x: pin.x - .62, y: Math.min(bodyY, bodyY - towardBody * .5), width: 1.24, height: .5,
+                fill: '#c3c7cc', listening: false,
+            }));
+            group.add(new Konva.Rect({
+                x: pin.x - .26, y: Math.min(pin.y, bodyY - towardBody * .5), width: .52,
+                height: Math.abs(bodyY - towardBody * .5 - pin.y), fill: '#c3c7cc', listening: false,
             }));
         }
         group.add(new Konva.Rect({
-            x: left, y: bodyTop, width: right - left, height: bodyBottom - bodyTop, cornerRadius: .7,
-            fill: '#18181b', stroke: selected ? this._themeColor('--primary-hover') : '#52525b', strokeWidth: selected ? .65 : .3,
-            name: 'component-body', shadowColor: '#000', shadowBlur: 1.2, shadowOpacity: .5,
+            x: left, y: bodyTop, width: right - left, height: bodyBottom - bodyTop, cornerRadius: .35,
+            fill: '#2a2a2e', stroke: selected ? this._themeColor('--primary-hover') : '#111113', strokeWidth: selected ? .65 : .2,
+            name: 'component-body',
         }));
         const pin1 = pins.find(pin => pin.pinId === '1');
         const lastPin = pins.find(pin => pin.pinId === String(footprint.pinCount));
-        const notchX = (pin1.x + lastPin.x) / 2;
-        const notchY = (pin1.y + lastPin.y) / 2;
+        const notchOnLeft = pin1.x <= (left + right) / 2;
         group.add(new Konva.Arc({
-            x: notchX, y: notchY, innerRadius: .72, outerRadius: .8, angle: 180,
-            rotation: pin1.x <= left + footprint.pitch ? 90 : 270,
-            fill: '#a1a1aa', listening: false,
+            x: notchOnLeft ? left : right, y: (pin1.y + lastPin.y) / 2, innerRadius: 0, outerRadius: .75, angle: 180,
+            rotation: notchOnLeft ? 270 : 90, fill: '#18181b', listening: false,
         }));
         group.add(new Konva.Circle({
-            x: pin1.x + .55, y: pin1.y < 0 ? bodyTop + .7 : bodyBottom - .7,
-            radius: .38, fill: '#a1a1aa', listening: false,
+            x: pin1.x + (notchOnLeft ? .75 : -.75), y: pin1.y < (bodyTop + bodyBottom) / 2 ? bodyTop + .75 : bodyBottom - .75,
+            radius: .32, fill: '#4b4b52', listening: false,
         }));
         const label = getPhysicalComponentDefinition(component.definitionId)?.visual?.label || `DIP-${footprint.pinCount}`;
         // Keep the marking readable when the chip is turned round on the board.
@@ -2074,8 +2081,8 @@ class CircuitCanvas extends LitElement {
         const labelWidth = right - left - 1;
         group.add(new Konva.Text({
             x: left + .5 + labelWidth / 2, y: (bodyTop + bodyBottom) / 2, width: labelWidth,
-            offsetX: labelWidth / 2, offsetY: .85, rotation: upsideDown ? 180 : 0,
-            text: label, align: 'center', fontSize: 1.55, fill: '#d4d4d8', listening: false,
+            offsetX: labelWidth / 2, offsetY: .9, rotation: upsideDown ? 180 : 0,
+            text: label, align: 'center', fontSize: 1.8, fontStyle: 'bold', fill: '#d4d4d8', listening: false,
         }));
     }
 
