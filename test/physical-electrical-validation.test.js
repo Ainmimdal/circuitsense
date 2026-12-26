@@ -253,14 +253,16 @@ test('no-supply warns when a supply pin is wired but never reaches the controlle
     assert.ok(ids(project({ surfaces: [surface], components, wires })).includes('no-supply:pot:VCC'));
 });
 
-test('unconnected and breadboard-required are info-level guidance', () => {
+test('unconnected and breadboard-required are info-level guidance, and only chips need a breadboard', () => {
     const lonely = project({ components: [part('uno', 'arduino-uno'), part('led', 'led')] });
     const result = findings(lonely);
     assert.equal(result.find(item => item.id === 'unconnected:led')?.severity, 'info');
-    assert.equal(result.find(item => item.id === 'breadboard-required')?.severity, 'info');
+    assert.ok(!result.some(item => item.id === 'breadboard-required'), 'an LED can be wired straight to the board');
     assert.ok(!result.some(item => item.id.startsWith('floating-pin:led')));
 
-    const withBoard = project({ surfaces: [createHalfBreadboardSurface()], components: [part('uno', 'arduino-uno'), part('led', 'led')] });
+    const chip = project({ components: [part('uno', 'arduino-uno'), part('chip', 'test-ic')] });
+    assert.equal(findings(chip).find(item => item.id === 'breadboard-required')?.severity, 'info', 'a chip still needs a breadboard');
+    const withBoard = project({ surfaces: [createHalfBreadboardSurface()], components: [part('uno', 'arduino-uno'), part('chip', 'test-ic')] });
     assert.ok(!ids(withBoard).includes('breadboard-required'));
 });
 

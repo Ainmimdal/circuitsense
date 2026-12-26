@@ -726,11 +726,15 @@ function ruleNeedsDriver(project, index, results) {
     }
 }
 
-/** VAL-05 guidance: parts that need a breadboard when the scene has none. */
+/**
+ * VAL-05 guidance: chips need a breadboard when the scene has none. LEDs,
+ * buttons and modules can be wired straight to the board with jumper wires,
+ * so they are not flagged.
+ */
 function ruleBreadboardGuidance(project, results) {
     if ((project.surfaces || []).length) return;
     const needing = (project.components || []).filter(component =>
-        getComponentDef(component.definitionId)?.breadboard?.required === true);
+        getFootprintDefinition(component.footprintId)?.packageType === 'dip');
     if (!needing.length) return;
     results.push(issue('breadboard-required', SEV.INFO,
         `${needing.length === 1 ? displayName(needing[0]) + ' needs' : 'Some parts need'} a breadboard to be built for real. Add a breadboard or run Auto Layout.`,
