@@ -275,6 +275,55 @@ function placeLeftOrRight(project, controller, controllerBounds, items, directio
     }
 }
 
+/** Board headers a group's wires leave from: a servo on pin 3 and VIN uses both. */
+function controllerHeaders(project, group) {
+    const ids = new Set(group.componentIds);
+    const headers = new Set();
+    for (const wire of project.wires) {
+        const controllerRef = endpointForComponent(wire, group.controllerId);
+        const other = controllerRef && otherEndpoint(wire, group.controllerId);
+        if (other?.type === 'component-pin' && ids.has(other.componentId)) headers.add(pinExitDirection(project, controllerRef));
+    }
+    return headers;
+}
+
+/**
+ * Each part goes on the side of the board its wires leave from, turned so its
+ * pins face the board. A part wired to the top and the bottom header goes
+ * beside the board: above or below, half its wires would wrap round it.
+ */
+function placeByHeaders(project, metadata) {
+    // Parts with a resistor of their own keep their usual place: the pair
+    // is laid out together elsewhere.
+    const alone = group => group.componentIds.length === 1;
+    const splitScene = metadata.some(group => {
+        const headers = controllerHeaders(project, group);
+        return alone(group) && headers.has('up') && headers.has('down');
+    });
+    if (!splitScene) return;
+    for (const group of metadata) {
+        const headers = controllerHeaders(project, group);
+        if (headers.has('left') || headers.has('right') || !headers.size) continue;
+        const split = headers.has('up') && headers.has('down');
+        // Only in a scene with a part on both headers do the others follow their header too.
+        if (!alone(group)) continue;
+        const side = split ? 'right' : headers.has('up') ? 'top' : 'bottom';
+        const facing = { right: 'left', top: 'down', bottom: 'up' }[side];
+        const owner = project.components.find(component => component.id === group.ownerId);
+        if (!owner || owner.placement?.type !== 'free' || owner.properties?.locked) continue;
+        const pins = project.wires.map(wire => endpointForComponent(wire, owner.id)).filter(Boolean);
+        const facingBoard = rotation => {
+            owner.placement.rotation = rotation;
+            return pins.filter(ref => pinExitDirection(project, ref) === facing).length;
+        };
+        const rotations = getFootprintDefinition(owner.footprintId)?.validRotations || [0];
+        // Upright first: text on a part on its side is harder to read.
+        const best = [...rotations].sort((a, b) => facingBoard(b) - facingBoard(a) || (a !== 0) - (b !== 0) || a - b)[0];
+        owner.placement.rotation = best;
+        Object.assign(group, { side, ...boundsSize(groupBounds(project, group)) });
+    }
+}
+
 function placePortFlow(project, controllerId, groups, spec) {
     const controller = project.components.find(component => component.id === controllerId);
     if (!controller) return;
@@ -282,6 +331,7 @@ function placePortFlow(project, controllerId, groups, spec) {
     normalizeController(project, controller);
     const controllerBounds = componentBounds(project, controller);
     const metadata = groupMetadata(project, groups);
+    if (spec.byHeaders) placeByHeaders(project, metadata);
     for (const side of ['top', 'bottom']) {
         placeTopOrBottom(project, controller, controllerBounds, metadata.filter(group => group.side === side), side, spec);
     }
@@ -540,6 +590,8 @@ function candidateSpecs(memberCount) {
         { name: 'port-flow-airy', rotationMode: 'canonical', controllerGap: 15, itemGap: 12, bandGap: 12, wrap: Math.min(3, wrap), topStart: 0.6, orderMode: 'normal' },
         { name: 'port-flow-wrapped', rotationMode: 'canonical', controllerGap: 9, itemGap: 8, bandGap: 9, wrap: 2, topStart: 0.4, orderMode: 'signals-first' },
         { name: 'port-flow-preserve', rotationMode: 'preserve', controllerGap: 11, itemGap: 9, bandGap: 10, wrap: Math.min(3, wrap), topStart: 0.5, orderMode: 'normal' },
+        { name: 'port-flow-headers', rotationMode: 'canonical', controllerGap: 11, itemGap: 9, bandGap: 10, wrap: Math.min(3, wrap), topStart: 0.5, orderMode: 'normal', byHeaders: true },
+        { name: 'port-flow-headers-compact', rotationMode: 'canonical', controllerGap: 8, itemGap: 7, bandGap: 8, wrap, topStart: 0.5, orderMode: 'normal', byHeaders: true },
     ];
 }
 
