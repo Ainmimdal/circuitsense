@@ -39,7 +39,7 @@ With UAT mode on, every account (and a guest on a device with no account) gets t
 
 ## Participant numbers
 
-Open `https://circuitsense.imad-addin.workers.dev/?p=P3` on the tester's device and every event from that browser is labelled P3. Without it, rows are labelled by the account's email.
+Open `https://elera.imad-addin.workers.dev/?p=P3` on the tester's device and every event from that browser is labelled P3. Without it, rows are labelled by the account's email.
 
 ## Getting the data out
 

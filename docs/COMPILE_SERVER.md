@@ -38,7 +38,7 @@ To make a new part react, add a `simulation` entry to its definition in `src/com
 - `POST /compile` with `{"sketch": "...", "board": "uno"}` (`board` is `uno`, the default, `mega`, `nano_rp2040` or `franzininho`; an RP2040 program comes back as Intel HEX of its flash at 0x10000000) returns `{"hex": "..."}`, or `{"errors": "..."}` with the compiler output when the code has mistakes.
 - `GET /health` returns `{"ok": true}`. The code panel calls it when it opens so a sleeping server starts waking up before the student presses Run.
 - Limits: 64 KB per sketch, one compile at a time, 20 requests a minute per address, 60 s per compile, the last 200 results cached in memory.
-- `ALLOWED_ORIGINS`: comma-separated sites allowed to call it (for example `https://circuitsense.example.workers.dev`). Default `*`.
+- `ALLOWED_ORIGINS`: comma-separated sites allowed to call it (for example `https://elera.example.workers.dev`). Default `*`.
 
 It only compiles; it never runs student code. The container holds no secrets. A sketch can `#include` files that exist inside the container, so keep it that way: do not add credentials or mount volumes.
 
@@ -59,7 +59,7 @@ Deploy (once):
 3. **Run the script** with the site's address (no slash at the end; add `,http://localhost:5173` to also allow local development):
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/Ainmimdal/circuitsense/main/server/compile-server/azure-deploy.sh | bash -s -- https://circuitsense.example.workers.dev
+   curl -fsSL https://raw.githubusercontent.com/Ainmimdal/circuitsense/main/server/compile-server/azure-deploy.sh | bash -s -- https://elera.example.workers.dev
    ```
 
    It takes about five minutes and ends by printing the app's address, like `https://elera-compile.<random>.southeastasia.azurecontainerapps.io`. If it stops with `RequestDisallowedByPolicy`, the student subscription does not allow that region: run it again with a region as the second argument, for example `... | bash -s -- https://... eastasia` (others to try: `centralindia`, `japaneast`, `koreacentral`). If it stops halfway for another reason, delete the resource group (`az group delete -n elera-rg --yes`) and run it again.

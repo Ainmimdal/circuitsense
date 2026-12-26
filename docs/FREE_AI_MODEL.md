@@ -45,11 +45,11 @@ Free quotas count tokens a minute, and every request re-sends the conversation, 
 ## Setting it up
 
 1. Gemini (the default): create a free key at https://aistudio.google.com/apikey. No billing is needed for the free tier.
-2. Cloudflare dashboard > Workers & Pages > `circuitsense` > Settings > Variables and Secrets > Add, type **Secret**, name `GEMINI_API_KEY`. Or run `npx wrangler secret put GEMINI_API_KEY`.
+2. Cloudflare dashboard > Workers & Pages > `elera` > Settings > Variables and Secrets > Add, type **Secret**, name `GEMINI_API_KEY`. Or run `npx wrangler secret put GEMINI_API_KEY`.
 3. Groq (the fallback): a free key from https://console.groq.com/keys as the secret `GROQ_API_KEY`.
 
 With neither secret the relay answers 503 and the assistant tells the student to add their own key. With only one, the Worker uses that provider's models.
 
 Settings saved before the free model existed are moved to it on load, unless the tab already holds a key for the saved provider. Free-model settings saved before Gemini (settings version 2) move to the Gemini default.
 
-For `npm run dev`, set `VITE_FREE_AI_URL` to a deployed site's `/api/ai` (for example `https://circuitsense.imad-addin.workers.dev/api/ai`) or run `npx wrangler dev` after a build.
+For `npm run dev`, set `VITE_FREE_AI_URL` to a deployed site's `/api/ai` (for example `https://elera.imad-addin.workers.dev/api/ai`) or run `npx wrangler dev` after a build.

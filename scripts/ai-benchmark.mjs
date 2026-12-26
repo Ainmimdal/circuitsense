@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const args = Object.fromEntries(process.argv.slice(2).join(' ').split('--').filter(Boolean)
     .map(part => { const [key, ...rest] = part.trim().split(' '); return [key, rest.join(' ') || true]; }));
 const repo = resolve(args.repo || join(dirname(fileURLToPath(import.meta.url)), '..'));
-process.env.VITE_FREE_AI_URL = args.url || process.env.VITE_FREE_AI_URL || 'https://circuitsense.imad-addin.workers.dev/api/ai';
+process.env.VITE_FREE_AI_URL = args.url || process.env.VITE_FREE_AI_URL || 'https://elera.imad-addin.workers.dev/api/ai';
 const load = path => import(pathToFileURL(join(repo, 'src', path)));
 
 const { EleraAiAgent } = await load('ai/agent.js');
