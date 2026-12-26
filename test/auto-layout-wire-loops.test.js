@@ -99,6 +99,27 @@ test('Auto Layout and Auto Wire keep the board pin a student already wired their
     }
 });
 
+test('Auto Layout keeps an LED the student joined to a resistor above the board, dome up, with the resistor under it', () => {
+    for (const leg of ['1', '2']) {
+        const part = (id, definitionId, x, y) => createComponentInstance({ id, definitionId,
+            footprintId: defaultFootprintForComponent(definitionId).id, x, y });
+        const store = new PhysicalCircuitStore({ load: false, routingWorker: null });
+        store.importProject(createPhysicalProject({ components: [
+            part('joined-uno', 'arduino-uno', 100, 100), part('joined-led', 'led', 40, 20), part('joined-resistor', 'resistor', 80, 30),
+        ], wires: [{ id: 'student-wire', from: componentPinRef('joined-led', 'A'), to: componentPinRef('joined-resistor', leg), route: { mode: 'auto', waypoints: [] } }] }));
+        assert.equal(autoLayoutPhysicalStore(store).status, 'success');
+        const project = store.project;
+        const led = project.components.find(component => component.id === 'joined-led');
+        const uno = project.components.find(component => component.id === 'joined-uno');
+        assert.equal(led.placement.rotation, 0, `leg ${leg}: the LED stays dome up`);
+        assert.ok(led.placement.position.y < uno.placement.position.y, `leg ${leg}: the LED sits above the board`);
+        const anode = resolveConnectionWorldPoint(project, componentPinRef('joined-led', 'A'));
+        const near = resolveConnectionWorldPoint(project, componentPinRef('joined-resistor', leg));
+        assert.ok(Math.abs(anode.x - near.x) < 1e-6 && near.y > anode.y, `leg ${leg}: the resistor hangs straight under the anode`);
+        for (const [id, points] of routeAllWires(project)) assert.equal(routeLoopsOnItself(points), false, `${id}: ${JSON.stringify(points)}`);
+    }
+});
+
 test('wires from the Uno power header to a module just below it cross the gap instead of going round the board', () => {
     // Runs last: these stand-in calibrations stay for the rest of the file.
     calibrateFreeComponentFootprint('arduino-uno', [
