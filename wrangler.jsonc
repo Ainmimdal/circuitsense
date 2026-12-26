@@ -4,7 +4,7 @@
 // The keys are secrets, never in this file: GEMINI_API_KEY and GROQ_API_KEY
 // (Worker > Settings > Variables and Secrets in the Cloudflare dashboard, or `npx wrangler secret put`).
 {
-  "name": "circuitsense",
+  "name": "elera",
   "main": "worker/index.js",
   "compatibility_date": "2026-10-01",
   // Keep the variables set in the Cloudflare dashboard (such as GROQ_API_KEY when it is
