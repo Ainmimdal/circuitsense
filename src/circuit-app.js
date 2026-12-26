@@ -585,7 +585,11 @@ class CircuitApp extends LitElement {
             const result = autoLayoutPhysicalStore(physicalCircuitStore);
             logActivity('auto_layout', { status: result.status, reason: result.status === 'success' ? null : describeAutomationFailure(result), parts: physicalCircuitStore.project.components.length, wires: physicalCircuitStore.project.wires.length });
             if (result.status !== 'success') showToast(`Auto Layout could not finish. ${describeAutomationFailure(result)}`, 'warning');
-            else await physicalCircuitStore.whenRoutesSettled();
+            else {
+                // Saying so beats a button that seems to do nothing.
+                if (result.keptInPlace) showToast('Your parts are already laid out as tidily as Auto Layout can manage, so they stay where they are.', 'info');
+                await physicalCircuitStore.whenRoutesSettled();
+            }
         } catch (error) {
             console.error('[CircuitSense] Auto layout failed:', error);
             logActivity('auto_layout', { status: 'crashed', reason: error?.message || String(error) });

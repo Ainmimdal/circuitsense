@@ -185,3 +185,60 @@ test('wires from the Uno power header to a module just below it cross the gap in
     const jogs = project.wires.map(item => routes.get(item.id)[1]?.y).filter(Number.isFinite);
     assert.equal(new Set(jogs.map(y => y.toFixed(3))).size, jogs.length, 'each wire crosses on its own lane');
 });
+
+test('Auto Layout tidies a circuit the student wired by hand, keeps their pins, and a second press leaves it alone', () => {
+    const part = (id, definitionId, x, y) => createComponentInstance({ id, definitionId,
+        footprintId: defaultFootprintForComponent(definitionId).id, x, y });
+    const pin = (componentId, pinId) => componentPinRef(componentId, pinId);
+    const hand = (id, from, to) => ({ id, from, to, route: { mode: 'manual', waypoints: [] }, properties: {} });
+    const store = new PhysicalCircuitStore({ load: false, routingWorker: null });
+    // The circuit from 26 December, every wire drawn by hand.
+    store.importProject(createPhysicalProject({ components: [
+        part('hand-uno', 'arduino-uno', 114, 62), part('hand-pot', 'potentiometer', 102, 41), part('hand-servo', 'servo', 212, 64),
+    ], wires: [
+        hand('w-pot-vcc', pin('hand-pot', 'VCC'), pin('hand-uno', '5V')), hand('w-pot-gnd', pin('hand-pot', 'GND'), pin('hand-uno', 'GND.2')),
+        hand('w-pot-sig', pin('hand-pot', 'SIG'), pin('hand-uno', 'A2')), hand('w-servo-gnd', pin('hand-servo', 'GND'), pin('hand-uno', 'GND.3')),
+        hand('w-servo-vin', pin('hand-servo', 'V+'), pin('hand-uno', 'VIN')), hand('w-servo-pwm', pin('hand-servo', 'PWM'), pin('hand-uno', '3')),
+    ] }));
+    const pins = () => store.project.wires.map(wire => [`${wire.from.componentId}.${wire.from.pinId}`, `${wire.to.componentId}.${wire.to.pinId}`].sort().join('-')).sort();
+    const places = () => store.project.components.map(component => ({ ...component.placement.position }));
+    const wired = pins(), scattered = places();
+    const first = autoLayoutPhysicalStore(store);
+    assert.equal(first.status, 'success');
+    assert.equal(first.keptInPlace, false, 'Auto Layout arranges the parts');
+    assert.notDeepEqual(places(), scattered, 'the parts move');
+    assert.deepEqual(pins(), wired, 'every wire stays on the pins the student chose');
+    const tidy = places();
+    const second = autoLayoutPhysicalStore(store);
+    assert.equal(second.keptInPlace, true, 'a tidy circuit is left as it is');
+    assert.deepEqual(places(), tidy);
+    assert.deepEqual(pins(), wired);
+});
+
+test('a part wired to the top and the bottom header goes beside the board instead of above it', () => {
+    // The Uno's headers run along its top and bottom edges; the servo's plug is on its right end.
+    calibrateFreeComponentFootprint('arduino-uno', { routingBounds: { x: 0, y: 0, width: 68.6, height: 53.3 }, pins: [
+        { pinId: '3', x: 60, y: 0 }, { pinId: 'VIN', x: 40, y: 53.3 }, { pinId: 'GND.3', x: 37.5, y: 53.3 },
+    ] });
+    calibrateFreeComponentFootprint('servo', { routingBounds: { x: 0, y: 0, width: 44, height: 20 }, pins: [
+        { pinId: 'GND', x: 44, y: 7.5 }, { pinId: 'V+', x: 44, y: 10 }, { pinId: 'PWM', x: 44, y: 12.5 },
+    ] });
+    const part = (id, definitionId, x, y) => createComponentInstance({ id, definitionId,
+        footprintId: defaultFootprintForComponent(definitionId).id, x, y });
+    const pin = (componentId, pinId) => componentPinRef(componentId, pinId);
+    const hand = (id, from, to) => ({ id, from, to, route: { mode: 'manual', waypoints: [] }, properties: {} });
+    const store = new PhysicalCircuitStore({ load: false, routingWorker: null });
+    store.importProject(createPhysicalProject({ components: [part('side-uno', 'arduino-uno', 114, 62), part('side-servo', 'servo', 40, 10)], wires: [
+        hand('w-gnd', pin('side-servo', 'GND'), pin('side-uno', 'GND.3')), hand('w-vin', pin('side-servo', 'V+'), pin('side-uno', 'VIN')),
+        hand('w-pwm', pin('side-servo', 'PWM'), pin('side-uno', '3')),
+    ] }));
+    assert.equal(autoLayoutPhysicalStore(store).status, 'success');
+    const project = store.project;
+    const at = (id, pins) => pins.map(pinId => resolveConnectionWorldPoint(project, pin(id, pinId)));
+    const servoPins = at('side-servo', ['GND', 'V+', 'PWM']);
+    const [top, vin] = at('side-uno', ['3', 'VIN']);
+    assert.ok(servoPins.every(point => point.y > top.y && point.y < vin.y),
+        `the servo's plug sits between the two headers: ${JSON.stringify({ servoPins, top, vin })}`);
+    assert.ok(servoPins.every(point => point.x > top.x), 'beside the board, to the right');
+    assert.deepEqual(project.wires.map(wire => wire.id).sort(), ['w-gnd', 'w-pwm', 'w-vin'], 'the student\'s wires stay');
+});
