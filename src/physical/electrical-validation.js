@@ -726,17 +726,6 @@ function ruleNeedsDriver(project, index, results) {
     }
 }
 
-/** VAL-05 guidance: parts that need a breadboard when the scene has none. */
-function ruleBreadboardGuidance(project, results) {
-    if ((project.surfaces || []).length) return;
-    const needing = (project.components || []).filter(component =>
-        getComponentDef(component.definitionId)?.breadboard?.required === true);
-    if (!needing.length) return;
-    results.push(issue('breadboard-required', SEV.INFO,
-        `${needing.length === 1 ? displayName(needing[0]) + ' needs' : 'Some parts need'} a breadboard to be built for real. Add a breadboard or run Auto Layout.`,
-        null, 'circleInfo', { relatedIds: needing.map(component => component.id) }));
-}
-
 /**
  * Run every electrical rule and return the findings in a stable order.
  * `connectivity` is the ConnectivityResolver for the same project.
@@ -760,7 +749,6 @@ export function validateElectrical(project, connectivity) {
     ruleI2cAddressConflicts(project, index, results);
     ruleShortedPartPins(project, index, connectivity, results);
     ruleUnconnectedAndFloating(project, index, results);
-    ruleBreadboardGuidance(project, results);
     // A pin reached through several controller pins reports once per id.
     const seen = new Set();
     return results.filter(item => !seen.has(item.id) && seen.add(item.id));

@@ -12,7 +12,7 @@ The hand-written flowcharts after the generated block were drawn for the legacy 
 
 <!-- engine-doc-sync:start -->
 > Generated from `ENGINE_CONTRACT.md` by `npm run docs:sync`. Do not edit this block.
-> Contract fingerprint: `017aac2decb6`
+> Contract fingerprint: `14e0dda0c229`
 
 ## Contract-synchronized command pipeline
 
