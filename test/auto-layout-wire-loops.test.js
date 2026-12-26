@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { PhysicalCircuitStore } from '../src/physical/circuit-store.js';
-import { autoLayoutPhysicalStore } from '../src/physical/automation.js';
+import { autoLayoutPhysicalStore, autoWirePhysicalStore } from '../src/physical/automation.js';
 import { componentPinRef, createComponentInstance, createPhysicalProject, resolveConnectionWorldPoint } from '../src/physical/model.js';
 import { calibrateFreeComponentFootprint, defaultFootprintForComponent } from '../src/physical/footprints.js';
 import { routeAllWires, routeSegments } from '../src/physical/routing.js';
@@ -75,6 +75,28 @@ test('Auto Layout lines a student-placed LED resistor up with its LED and keeps 
     const once = structuredClone(project.components);
     autoLayoutPhysicalStore(store);
     assert.deepEqual(store.project.components, once, 'a second Auto Layout changes nothing');
+});
+
+test('Auto Layout and Auto Wire keep the board pin a student already wired their LED resistor to', () => {
+    for (const command of [autoLayoutPhysicalStore, autoWirePhysicalStore]) {
+        const part = (id, definitionId, x, y) => createComponentInstance({ id, definitionId,
+            footprintId: defaultFootprintForComponent(definitionId).id, x, y });
+        const store = new PhysicalCircuitStore({ load: false, routingWorker: null });
+        store.importProject(createPhysicalProject({ components: [
+            part('pin-uno', 'arduino-uno', 100, 100), part('pin-led', 'led', 40, 20), part('pin-resistor', 'resistor', 80, 30),
+        ], wires: [{ id: 'student-wire', from: componentPinRef('pin-resistor', '1'), to: componentPinRef('pin-uno', '8'), route: { mode: 'auto', waypoints: [] } }] }));
+        assert.equal(command(store).status, 'success');
+        const project = store.project;
+        assert.deepEqual(project.components.map(component => component.id).sort(), ['pin-led', 'pin-resistor', 'pin-uno'],
+            `${command.name}: no second resistor`);
+        const boardSignal = project.wires.filter(wire => [wire.from, wire.to].some(ref => ref.componentId === 'pin-uno' && !/GND/.test(ref.pinId)));
+        assert.deepEqual(boardSignal.map(wire => wire.id), ['student-wire'], `${command.name}: pin 8 stays the only board pin`);
+        assert.ok(project.wires.some(wire => [wire.from, wire.to].some(ref => ref.componentId === 'pin-resistor' && ref.pinId === '2') &&
+            [wire.from, wire.to].some(ref => ref.componentId === 'pin-led' && ref.pinId === 'A')), `${command.name}: the free leg goes to the LED`);
+        const once = structuredClone(project.wires);
+        command(store);
+        assert.deepEqual(store.project.wires.map(wire => wire.id).sort(), once.map(wire => wire.id).sort(), 'a second press adds nothing');
+    }
 });
 
 test('wires from the Uno power header to a module just below it cross the gap instead of going round the board', () => {

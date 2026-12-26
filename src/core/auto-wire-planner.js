@@ -316,10 +316,12 @@ export function planAutoWire({
                 avoidPins: definition.avoidPins || [],
             });
             const series = component.seriesParts?.[pinId];
-            if (series && (addLedResistors || series.joined)) {
+            if (series && (addLedResistors || series.joined || series.fedBy)) {
                 // The student's own resistor does the job of a generated one.
+                // When they already wired it to a board pin, that wire stays the only one.
+                if (!series.fedBy) nextConnections.push(
+                    { id: connectionId(component.id, pinId, 'source'), from: endpoint(plan.controller.id, boardPin), to: endpoint(series.componentId, series.farPin), generated: true });
                 nextConnections.push(
-                    { id: connectionId(component.id, pinId, 'source'), from: endpoint(plan.controller.id, boardPin), to: endpoint(series.componentId, series.farPin), generated: true },
                     { id: connectionId(component.id, pinId, 'load'), from: endpoint(series.componentId, series.nearPin), to: endpoint(component.id, pinId), generated: true },
                 );
             } else if (addLedResistors && definition.needsResistor && [PIN.DIGITAL, PIN.PWM, PIN.SIGNAL].includes(type)) {

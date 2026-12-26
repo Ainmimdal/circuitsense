@@ -187,6 +187,34 @@ export function readExistingWiring(project) {
         }
     }
 
+    // A resistor the student already wired from a board pin, with its other leg
+    // still free, is the one meant for an LED that still needs one. Auto Wire
+    // only joins that free leg to the LED and keeps the student's board pin.
+    const signalPinOf = ref => boards.has(ref.componentId) && !isPowerPin(ref) && !isGroundPin(ref);
+    const fed = resistors.filter(component => !isGenerated(component) &&
+        resistorOhms(component) >= LED_RESISTOR_MIN && resistorOhms(component) <= LED_RESISTOR_MAX)
+        .flatMap(component => ['1', '2'].map(pinId => {
+            const freePin = pinId === '1' ? '2' : '1';
+            const near = pinsWith(component.id, pinId).filter(ref => ref.componentId !== component.id);
+            const loose = pinsWith(component.id, freePin).every(ref => ref.componentId === component.id);
+            return near.length === 1 && signalPinOf(near[0]) && loose
+                ? { componentId: component.id, nearPin: freePin, farPin: pinId,
+                    fedBy: { controllerId: near[0].componentId, boardPin: near[0].pinId } }
+                : null;
+        })).filter(Boolean);
+    for (const [componentId, record] of wiring) {
+        const definition = getComponentDef(byId.get(componentId).definitionId);
+        if (!definition.needsResistor) continue;
+        for (const [pinId, type] of Object.entries(definition.autoWire)) {
+            if (isSupply(type) || record.wiredPins[pinId] || record.seriesParts[pinId]) continue;
+            const part = fed.find(item => !taken.has(item.componentId));
+            if (!part) break;
+            taken.add(part.componentId);
+            record.seriesParts[pinId] = { ...part, joined: false };
+            record.requestedPins = { ...record.requestedPins, [pinId]: part.fedBy };
+        }
+    }
+
     // A resistor the student added but has not connected yet goes in front of
     // an LED that still needs one, instead of a second one being added.
     for (const [componentId, record] of wiring) {
