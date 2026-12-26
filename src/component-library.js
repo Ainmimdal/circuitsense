@@ -824,8 +824,27 @@ function _pinSignalsForType(type) {
     return [{ signal: 'SIGNAL' }];
 }
 
+// Chip packages a custom part may use instead of an image: the part then
+// plugs into the breadboard like the built-in DIP IC, pins named 1 to N.
+const CUSTOM_CHIP_PACKAGES = Object.freeze({
+    'dip8-300mil': { pinCount: 8, visualKind: 'dip8' },
+});
+
+/** The chip package of a custom part ('dip8-300mil'), or null for an image part. */
+export function customChipPackage(component) {
+    const id = component?.chipPackage;
+    return id && CUSTOM_CHIP_PACKAGES[id] ? id : null;
+}
+
+/** Volts a part supplies when it is a power source (a battery), or null. */
+export function powerSourceVoltage(component) {
+    const volts = Number(component?.powerSource?.voltage);
+    return Number.isFinite(volts) && volts > 0 ? volts : null;
+}
+
 function _normalizeCustomComponent(raw) {
-    if (!raw || !raw.id || !raw.imageUrl || !raw.size) return null;
+    const chipPackage = customChipPackage(raw);
+    if (!raw || !raw.id || (!raw.imageUrl && !chipPackage) || !raw.size) return null;
     const size = {
         width: Math.max(20, Number(raw.size.width) || 120),
         height: Math.max(20, Number(raw.size.height) || 80),
@@ -842,11 +861,21 @@ function _normalizeCustomComponent(raw) {
         };
     }).filter(pin => pin.name);
 
+    if (chipPackage) {
+        const { pinCount } = CUSTOM_CHIP_PACKAGES[chipPackage];
+        const names = new Set(customPins.map(pin => pin.name));
+        for (let index = 1; index <= pinCount; index++) {
+            if (!names.has(String(index))) return null;
+        }
+    }
+
+    const sourceVolts = powerSourceVoltage(raw);
     const normalizedPinMeta = {};
     const autoWire = {};
     for (const pin of customPins) {
         normalizedPinMeta[pin.name] = pin.type || PIN.SIGNAL;
-        if (pin.type && pin.type !== PIN.SIGNAL) {
+        // A battery is a supply itself: Auto Wire must not run it to the board's 5V.
+        if (pin.type && pin.type !== PIN.SIGNAL && !sourceVolts) {
             autoWire[pin.name] = pin.type;
         }
     }
@@ -869,10 +898,16 @@ function _normalizeCustomComponent(raw) {
         customPins,
         pinMeta: normalizedPinMeta,
         autoWire: Object.keys(autoWire).length > 0 ? autoWire : undefined,
-        breadboard: {
-            mountable: false,
-            reason: 'Custom visuals use jumper wires until a calibrated rigid footprint is registered.',
-        },
+        powerSource: sourceVolts ? { voltage: sourceVolts } : undefined,
+        isPassive: raw.isPassive === true || undefined,
+        chipPackage: chipPackage || undefined,
+        visualKind: chipPackage ? CUSTOM_CHIP_PACKAGES[chipPackage].visualKind : undefined,
+        breadboard: chipPackage
+            ? { mountable: true, required: true, footprintId: chipPackage }
+            : {
+                mountable: false,
+                reason: 'Custom visuals use jumper wires until a calibrated rigid footprint is registered.',
+            },
     };
 }
 

@@ -1,4 +1,4 @@
-import { getComponentDef } from '../component-library.js';
+import { getComponentDef, powerSourceVoltage } from '../component-library.js';
 import { componentPinRef, connectionRefKey, resolveConnectionWorldPoint } from './model.js';
 import { BreadboardSnapSolver, buildBreadboardHoleStates, HOLE_OCCUPANCY } from './placement.js';
 import { getFootprintDefinition } from './footprints.js';
@@ -169,7 +169,9 @@ export function validatePhysicalProject(project) {
 
     const hasController = project.components.some(component => getComponentDef(component.definitionId)?.autoWirePins);
     const needsController = project.components.some(component => getComponentDef(component.definitionId)?.autoWire);
-    if (needsController && !hasController) {
+    // A battery-powered circuit (an amplifier, a torch) is complete without a board.
+    const hasPowerSource = project.components.some(component => powerSourceVoltage(getComponentDef(component.definitionId)) !== null);
+    if (needsController && !hasController && !hasPowerSource) {
         all.push(issue('no-controller', PHYSICAL_SEVERITY.WARNING,
             'Add an Arduino or supported controller to power and auto-wire this circuit.', null, 'triangleExclamation'));
     }

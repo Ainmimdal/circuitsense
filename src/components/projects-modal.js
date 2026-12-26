@@ -1,6 +1,7 @@
 import { LitElement, html, css } from 'lit';
 import { physicalCircuitStore } from '../physical/circuit-store.js';
 import { normalizePersistedProject } from '../physical/model.js';
+import { withProjectParts } from '../core/project-parts.js';
 import { accountService } from '../persistence/account.js';
 import { projectLibrary } from '../persistence/project-library.js';
 import { faIcon } from '../utils/fa-icons.js';
@@ -307,7 +308,7 @@ class ProjectsModal extends LitElement {
                 danger: true,
             })) return;
         physicalCircuitStore.save();
-        const saved = await projectLibrary.saveAs(name, physicalCircuitStore.project);
+        const saved = await projectLibrary.saveAs(name, withProjectParts(physicalCircuitStore.project));
         if (!saved) return;
         logActivity('project_saved', { name, replaced: Boolean(existing), parts: physicalCircuitStore.project.components.length });
         projectLibrary.setCurrentProjectId(saved.id);

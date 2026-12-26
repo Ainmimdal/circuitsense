@@ -1,0 +1,821 @@
+{
+  "schemaVersion": 4,
+  "surfaces": [
+    {
+      "id": "breadboard-1",
+      "type": "breadboard",
+      "definitionId": "half-breadboard-400",
+      "transform": {
+        "x": 40,
+        "y": 30,
+        "rotation": 0
+      }
+    }
+  ],
+  "components": [
+    {
+      "id": "amp",
+      "definitionId": "custom-lm386-audio-amplifier",
+      "footprintId": "dip8-300mil",
+      "properties": {},
+      "placement": {
+        "type": "surface",
+        "surfaceId": "breadboard-1",
+        "rotation": 180,
+        "bindings": {
+          "1": "F17",
+          "2": "F16",
+          "3": "F15",
+          "4": "F14",
+          "5": "E14",
+          "6": "E15",
+          "7": "E16",
+          "8": "E17"
+        }
+      }
+    },
+    {
+      "id": "volume",
+      "definitionId": "potentiometer",
+      "footprintId": "pot-linear-3",
+      "properties": {},
+      "placement": {
+        "type": "surface",
+        "surfaceId": "breadboard-1",
+        "rotation": 0,
+        "bindings": {
+          "GND": "G4",
+          "SIG": "G5",
+          "VCC": "G6"
+        }
+      }
+    },
+    {
+      "id": "c-out",
+      "definitionId": "capacitor-electrolytic",
+      "footprintId": "electrolytic-capacitor-2.54",
+      "properties": {
+        "value": "220µF"
+      },
+      "placement": {
+        "type": "surface",
+        "surfaceId": "breadboard-1",
+        "rotation": 0,
+        "bindings": {
+          "+": "A11",
+          "-": "A12"
+        }
+      }
+    },
+    {
+      "id": "r-zobel",
+      "definitionId": "resistor",
+      "footprintId": "axial-4",
+      "properties": {
+        "value": "10"
+      },
+      "placement": {
+        "type": "surface",
+        "surfaceId": "breadboard-1",
+        "rotation": 180,
+        "bindings": {
+          "1": "C14",
+          "2": "C10"
+        }
+      }
+    },
+    {
+      "id": "c-zobel",
+      "definitionId": "capacitor-ceramic",
+      "footprintId": "ceramic-capacitor-2.54",
+      "properties": {
+        "value": "100nF"
+      },
+      "placement": {
+        "type": "surface",
+        "surfaceId": "breadboard-1",
+        "rotation": 0,
+        "bindings": {
+          "1": "A9",
+          "2": "A10"
+        }
+      }
+    },
+    {
+      "id": "c-gain",
+      "definitionId": "capacitor-electrolytic",
+      "footprintId": "electrolytic-capacitor-2.54",
+      "properties": {
+        "value": "10µF"
+      },
+      "placement": {
+        "type": "surface",
+        "surfaceId": "breadboard-1",
+        "rotation": 0,
+        "bindings": {
+          "+": "A18",
+          "-": "A19"
+        }
+      }
+    },
+    {
+      "id": "c-bypass",
+      "definitionId": "capacitor-electrolytic",
+      "footprintId": "electrolytic-capacitor-2.54",
+      "properties": {
+        "value": "10µF"
+      },
+      "placement": {
+        "type": "surface",
+        "surfaceId": "breadboard-1",
+        "rotation": 0,
+        "bindings": {
+          "+": "A21",
+          "-": "A22"
+        }
+      }
+    },
+    {
+      "id": "c-supply",
+      "definitionId": "capacitor-electrolytic",
+      "footprintId": "electrolytic-capacitor-2.54",
+      "properties": {
+        "value": "100µF"
+      },
+      "placement": {
+        "type": "surface",
+        "surfaceId": "breadboard-1",
+        "rotation": 0,
+        "bindings": {
+          "+": "F25",
+          "-": "F26"
+        }
+      }
+    },
+    {
+      "id": "jack",
+      "definitionId": "custom-guitar-jack-6-35mm",
+      "footprintId": "free:custom-guitar-jack-6-35mm",
+      "properties": {},
+      "placement": {
+        "type": "free",
+        "position": {
+          "x": 10,
+          "y": 92
+        },
+        "rotation": 0
+      }
+    },
+    {
+      "id": "speaker",
+      "definitionId": "custom-speaker-8-ohm",
+      "footprintId": "free:custom-speaker-8-ohm",
+      "properties": {},
+      "placement": {
+        "type": "free",
+        "position": {
+          "x": 132,
+          "y": 34
+        },
+        "rotation": 0
+      }
+    },
+    {
+      "id": "battery",
+      "definitionId": "custom-9v-battery",
+      "footprintId": "free:custom-9v-battery",
+      "properties": {},
+      "placement": {
+        "type": "free",
+        "position": {
+          "x": 104,
+          "y": 100
+        },
+        "rotation": 0
+      }
+    }
+  ],
+  "wires": [
+    {
+      "id": "w-tip",
+      "from": {
+        "type": "component-pin",
+        "componentId": "jack",
+        "pinId": "TIP"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "J6"
+      },
+      "color": "#facc15",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-sleeve",
+      "from": {
+        "type": "component-pin",
+        "componentId": "jack",
+        "pinId": "SLEEVE"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "I4"
+      },
+      "color": "#111111",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-volume",
+      "from": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "I5"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "I15"
+      },
+      "color": "#facc15",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-volume-gnd",
+      "from": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "J4"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "BN4"
+      },
+      "color": "#111111",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-pin4-gnd",
+      "from": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "J14"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "BN12"
+      },
+      "color": "#111111",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-pin2-gnd",
+      "from": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "J16"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "BN14"
+      },
+      "color": "#111111",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-out",
+      "from": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "B14"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "B11"
+      },
+      "color": "#22c55e",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-speaker-plus",
+      "from": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "D12"
+      },
+      "to": {
+        "type": "component-pin",
+        "componentId": "speaker",
+        "pinId": "+"
+      },
+      "color": "#22c55e",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-speaker-gnd",
+      "from": {
+        "type": "component-pin",
+        "componentId": "speaker",
+        "pinId": "-"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "BN24"
+      },
+      "color": "#111111",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-zobel-gnd",
+      "from": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "D9"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "TN6"
+      },
+      "color": "#111111",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-gain-pin1",
+      "from": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "C18"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "G17"
+      },
+      "color": "#3b82f6",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-gain-pin8",
+      "from": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "D17"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "D19"
+      },
+      "color": "#3b82f6",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-bypass",
+      "from": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "B16"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "B21"
+      },
+      "color": "#a855f7",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-bypass-gnd",
+      "from": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "D22"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "TN21"
+      },
+      "color": "#111111",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-vs",
+      "from": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "D15"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "TP13"
+      },
+      "color": "#ef4444",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-supply-plus",
+      "from": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "J25"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "BP21"
+      },
+      "color": "#ef4444",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-supply-gnd",
+      "from": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "J26"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "BN22"
+      },
+      "color": "#111111",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-rail-plus",
+      "from": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "TP1"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "BP1"
+      },
+      "color": "#ef4444",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-rail-gnd",
+      "from": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "TN2"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "BN2"
+      },
+      "color": "#111111",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-battery-plus",
+      "from": {
+        "type": "component-pin",
+        "componentId": "battery",
+        "pinId": "+"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "BP25"
+      },
+      "color": "#ef4444",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    },
+    {
+      "id": "w-battery-gnd",
+      "from": {
+        "type": "component-pin",
+        "componentId": "battery",
+        "pinId": "-"
+      },
+      "to": {
+        "type": "surface-hole",
+        "surfaceId": "breadboard-1",
+        "holeId": "BN25"
+      },
+      "color": "#111111",
+      "route": {
+        "mode": "auto",
+        "waypoints": []
+      },
+      "properties": {}
+    }
+  ],
+  "properties": {
+    "title": "Guitar amplifier (LM386)",
+    "notes": "LM386 practice amp, 9 V. Values: volume 10 kΩ, gain cap 10 µF (pins 1-8), bypass 10 µF (pin 7), output 220 µF, Zobel 10 Ω + 100 nF, supply 100 µF, speaker 8 Ω. Elera checks the wiring; it does not simulate the sound.",
+    "customParts": [
+      {
+        "id": "custom-lm386-audio-amplifier",
+        "name": "LM386 Audio Amplifier",
+        "chipLabel": "LM386",
+        "chipPackage": "dip8-300mil",
+        "description": "Low-voltage audio power amplifier chip (TI LM386N-1): 4 V to 12 V supply, gain 20 to 200, drives an 8 Ω speaker.",
+        "keywords": [
+          "lm386",
+          "audio",
+          "amplifier",
+          "amp",
+          "speaker",
+          "ic",
+          "chip"
+        ],
+        "currentDraw_mA": 4,
+        "size": {
+          "width": 46,
+          "height": 66
+        },
+        "pins": [
+          {
+            "id": "1",
+            "label": "GAIN (pin 1)"
+          },
+          {
+            "id": "2",
+            "label": "−INPUT (pin 2)"
+          },
+          {
+            "id": "3",
+            "label": "+INPUT (pin 3)"
+          },
+          {
+            "id": "4",
+            "label": "GND (pin 4)"
+          },
+          {
+            "id": "5",
+            "label": "VOUT (pin 5)"
+          },
+          {
+            "id": "6",
+            "label": "VS (pin 6)"
+          },
+          {
+            "id": "7",
+            "label": "BYPASS (pin 7)"
+          },
+          {
+            "id": "8",
+            "label": "GAIN (pin 8)"
+          }
+        ],
+        "customPins": [
+          {
+            "name": "1",
+            "type": "SIGNAL",
+            "x": 0,
+            "y": 0
+          },
+          {
+            "name": "2",
+            "type": "SIGNAL",
+            "x": 0,
+            "y": 0
+          },
+          {
+            "name": "3",
+            "type": "SIGNAL",
+            "x": 0,
+            "y": 0
+          },
+          {
+            "name": "4",
+            "type": "GND",
+            "x": 0,
+            "y": 0
+          },
+          {
+            "name": "5",
+            "type": "SIGNAL",
+            "x": 0,
+            "y": 0
+          },
+          {
+            "name": "6",
+            "type": "VCC",
+            "x": 0,
+            "y": 0
+          },
+          {
+            "name": "7",
+            "type": "SIGNAL",
+            "x": 0,
+            "y": 0
+          },
+          {
+            "name": "8",
+            "type": "SIGNAL",
+            "x": 0,
+            "y": 0
+          }
+        ]
+      },
+      {
+        "id": "custom-guitar-jack-6-35mm",
+        "name": "Guitar Jack (6.35 mm)",
+        "description": "Mono 1/4 inch input socket for a guitar cable. TIP carries the guitar signal, SLEEVE is ground.",
+        "keywords": [
+          "guitar",
+          "jack",
+          "socket",
+          "audio input",
+          "1/4 inch",
+          "ts"
+        ],
+        "imageUrl": "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22150%22%20height%3D%22100%22%20viewBox%3D%220%200%20150%20100%22%3E%20%3Cdefs%3E%20%3ClinearGradient%20id%3D%22m%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%220%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23eef0f2%22%2F%3E%3Cstop%20offset%3D%22.45%22%20stop-color%3D%22%23a9aeb5%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%236b7178%22%2F%3E%3C%2FlinearGradient%3E%20%3ClinearGradient%20id%3D%22b%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%220%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%233a3a3c%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23151516%22%2F%3E%3C%2FlinearGradient%3E%20%3ClinearGradient%20id%3D%22br%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%220%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23b8892e%22%2F%3E%3Cstop%20offset%3D%22.5%22%20stop-color%3D%22%23f0cf7a%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23a9791f%22%2F%3E%3C%2FlinearGradient%3E%20%3C%2Fdefs%3E%20%3Crect%20x%3D%226%22%20y%3D%2233%22%20width%3D%2244%22%20height%3D%2226%22%20rx%3D%222%22%20fill%3D%22url(%23m)%22%2F%3E%20%3Cg%20stroke%3D%22%235f656c%22%20stroke-width%3D%221.1%22%20opacity%3D%22.55%22%3E%20%3Cpath%20d%3D%22M12%2033v26M17%2033v26M22%2033v26M27%2033v26M32%2033v26M37%2033v26M42%2033v26%22%2F%3E%3C%2Fg%3E%20%3Cellipse%20cx%3D%226%22%20cy%3D%2246%22%20rx%3D%223%22%20ry%3D%2213%22%20fill%3D%22%238a9098%22%2F%3E%3Cellipse%20cx%3D%226%22%20cy%3D%2246%22%20rx%3D%221.6%22%20ry%3D%226.5%22%20fill%3D%22%231b1b1c%22%2F%3E%20%3Cpath%20d%3D%22M50%2024h12v44H50z%22%20fill%3D%22url(%23m)%22%20stroke%3D%22%236b7178%22%20stroke-width%3D%22.8%22%2F%3E%20%3Cpath%20d%3D%22M50%2035h12M50%2057h12%22%20stroke%3D%22%236b7178%22%20stroke-width%3D%22.8%22%2F%3E%20%3Crect%20x%3D%2262%22%20y%3D%2228%22%20width%3D%2266%22%20height%3D%2236%22%20rx%3D%223%22%20fill%3D%22url(%23b)%22%20stroke%3D%22%2355555a%22%20stroke-width%3D%221%22%2F%3E%20%3Crect%20x%3D%2264%22%20y%3D%2230%22%20width%3D%2262%22%20height%3D%225%22%20rx%3D%222.5%22%20fill%3D%22%23fff%22%20opacity%3D%22.12%22%2F%3E%20%3Cpath%20d%3D%22M78%2064h8v24a4%204%200%200%201-8%200z%22%20fill%3D%22url(%23br)%22%2F%3E%3Ccircle%20cx%3D%2282%22%20cy%3D%2280%22%20r%3D%222.2%22%20fill%3D%22%231b1b1c%22%2F%3E%20%3Cpath%20d%3D%22M108%2064h8v24a4%204%200%200%201-8%200z%22%20fill%3D%22url(%23m)%22%2F%3E%3Ccircle%20cx%3D%22112%22%20cy%3D%2280%22%20r%3D%222.2%22%20fill%3D%22%231b1b1c%22%2F%3E%20%3Ctext%20x%3D%2282%22%20y%3D%2250%22%20fill%3D%22%239ca3af%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%229%22%20font-weight%3D%22700%22%20text-anchor%3D%22middle%22%3ET%3C%2Ftext%3E%20%3Ctext%20x%3D%22112%22%20y%3D%2250%22%20fill%3D%22%239ca3af%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%229%22%20font-weight%3D%22700%22%20text-anchor%3D%22middle%22%3ES%3C%2Ftext%3E%20%3C%2Fsvg%3E",
+        "size": {
+          "width": 150,
+          "height": 100
+        },
+        "physicalSizeMm": {
+          "width": 30,
+          "height": 20
+        },
+        "isPassive": true,
+        "customPins": [
+          {
+            "name": "TIP",
+            "type": "SIGNAL",
+            "x": 82,
+            "y": 91
+          },
+          {
+            "name": "SLEEVE",
+            "type": "SIGNAL",
+            "x": 112,
+            "y": 91
+          }
+        ]
+      },
+      {
+        "id": "custom-speaker-8-ohm",
+        "name": "Speaker (8 Ω)",
+        "description": "8 Ω, 0.5 W speaker. The output capacitor feeds +, and − goes to ground.",
+        "keywords": [
+          "speaker",
+          "loudspeaker",
+          "8 ohm",
+          "audio output",
+          "sound"
+        ],
+        "imageUrl": "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22140%22%20height%3D%22160%22%20viewBox%3D%220%200%20140%20160%22%3E%20%3Cdefs%3E%20%3CradialGradient%20id%3D%22c%22%20cx%3D%22.42%22%20cy%3D%22.38%22%20r%3D%22.75%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%234a4a4d%22%2F%3E%3Cstop%20offset%3D%22.6%22%20stop-color%3D%22%23232325%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23121213%22%2F%3E%3C%2FradialGradient%3E%20%3CradialGradient%20id%3D%22d%22%20cx%3D%22.38%22%20cy%3D%22.34%22%20r%3D%22.8%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%235c5c60%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%231d1d1f%22%2F%3E%3C%2FradialGradient%3E%20%3ClinearGradient%20id%3D%22f%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23d9dce0%22%2F%3E%3Cstop%20offset%3D%22.5%22%20stop-color%3D%22%239aa0a7%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%2370767d%22%2F%3E%3C%2FlinearGradient%3E%20%3C%2Fdefs%3E%20%3Cpath%20d%3D%22M18%204h104a14%2014%200%200%201%2014%2014v96a14%2014%200%200%201-14%2014H18A14%2014%200%200%201%204%20114V18A14%2014%200%200%201%2018%204z%22%20fill%3D%22url(%23f)%22%20stroke%3D%22%23646a71%22%20stroke-width%3D%221%22%2F%3E%20%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%224%22%20fill%3D%22%232a2a2c%22%2F%3E%3Ccircle%20cx%3D%22124%22%20cy%3D%2216%22%20r%3D%224%22%20fill%3D%22%232a2a2c%22%2F%3E%20%3Ccircle%20cx%3D%2216%22%20cy%3D%22116%22%20r%3D%224%22%20fill%3D%22%232a2a2c%22%2F%3E%3Ccircle%20cx%3D%22124%22%20cy%3D%22116%22%20r%3D%224%22%20fill%3D%22%232a2a2c%22%2F%3E%20%3Ccircle%20cx%3D%2270%22%20cy%3D%2266%22%20r%3D%2259%22%20fill%3D%22%232b2b2d%22%2F%3E%20%3Ccircle%20cx%3D%2270%22%20cy%3D%2266%22%20r%3D%2256%22%20fill%3D%22%231a1a1b%22%20stroke%3D%22%233a3a3d%22%20stroke-width%3D%223%22%2F%3E%20%3Ccircle%20cx%3D%2270%22%20cy%3D%2266%22%20r%3D%2250%22%20fill%3D%22url(%23c)%22%2F%3E%20%3Ccircle%20cx%3D%2270%22%20cy%3D%2266%22%20r%3D%2240%22%20fill%3D%22none%22%20stroke%3D%22%23000%22%20stroke-opacity%3D%22.35%22%20stroke-width%3D%221%22%2F%3E%20%3Ccircle%20cx%3D%2270%22%20cy%3D%2266%22%20r%3D%2230%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-opacity%3D%22.06%22%20stroke-width%3D%221%22%2F%3E%20%3Ccircle%20cx%3D%2270%22%20cy%3D%2266%22%20r%3D%2217%22%20fill%3D%22url(%23d)%22%2F%3E%20%3Cellipse%20cx%3D%2264%22%20cy%3D%2259%22%20rx%3D%227%22%20ry%3D%224.5%22%20fill%3D%22%23fff%22%20opacity%3D%22.12%22%2F%3E%20%3Crect%20x%3D%2244%22%20y%3D%22126%22%20width%3D%2252%22%20height%3D%2212%22%20rx%3D%222%22%20fill%3D%22%23e8dcc0%22%20stroke%3D%22%238d7b55%22%20stroke-width%3D%22.8%22%2F%3E%20%3Cpath%20d%3D%22M54%20138v18%22%20stroke%3D%22%23a8a8a8%22%20stroke-width%3D%223%22%20stroke-linecap%3D%22round%22%2F%3E%20%3Cpath%20d%3D%22M86%20138v18%22%20stroke%3D%22%23a8a8a8%22%20stroke-width%3D%223%22%20stroke-linecap%3D%22round%22%2F%3E%20%3Ctext%20x%3D%2254%22%20y%3D%22135.5%22%20fill%3D%22%23c0392b%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%229%22%20font-weight%3D%22700%22%20text-anchor%3D%22middle%22%3E%2B%3C%2Ftext%3E%20%3Ctext%20x%3D%2286%22%20y%3D%22135.5%22%20fill%3D%22%234a3b1c%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%229%22%20font-weight%3D%22700%22%20text-anchor%3D%22middle%22%3E%E2%88%92%3C%2Ftext%3E%20%3C%2Fsvg%3E",
+        "size": {
+          "width": 140,
+          "height": 160
+        },
+        "physicalSizeMm": {
+          "width": 34,
+          "height": 39
+        },
+        "isPassive": true,
+        "customPins": [
+          {
+            "name": "+",
+            "type": "SIGNAL",
+            "x": 54,
+            "y": 156
+          },
+          {
+            "name": "-",
+            "type": "SIGNAL",
+            "x": 86,
+            "y": 156
+          }
+        ]
+      },
+      {
+        "id": "custom-9v-battery",
+        "name": "9V Battery",
+        "description": "9 V battery with a snap clip. It powers the circuit by itself, so no Arduino is needed.",
+        "keywords": [
+          "battery",
+          "9v",
+          "power",
+          "pp3",
+          "supply"
+        ],
+        "imageUrl": "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22100%22%20height%3D%22200%22%20viewBox%3D%220%200%20100%20200%22%3E%20%3Cdefs%3E%20%3ClinearGradient%20id%3D%22k%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%220%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%231c1c1e%22%2F%3E%3Cstop%20offset%3D%22.22%22%20stop-color%3D%22%233b3b3f%22%2F%3E%3Cstop%20offset%3D%22.5%22%20stop-color%3D%22%23232326%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23111113%22%2F%3E%3C%2FlinearGradient%3E%20%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%220%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%238a6a22%22%2F%3E%3Cstop%20offset%3D%22.25%22%20stop-color%3D%22%23d8b45a%22%2F%3E%3Cstop%20offset%3D%22.55%22%20stop-color%3D%22%23a5822f%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%236e531a%22%2F%3E%3C%2FlinearGradient%3E%20%3ClinearGradient%20id%3D%22s%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%220%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%238d939a%22%2F%3E%3Cstop%20offset%3D%22.3%22%20stop-color%3D%22%23e6e8eb%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%237b8188%22%2F%3E%3C%2FlinearGradient%3E%20%3C%2Fdefs%3E%20%3Cpath%20d%3D%22M38%204v22c0%208-6%2010-6%2018v6%22%20fill%3D%22none%22%20stroke%3D%22%23c62828%22%20stroke-width%3D%223.2%22%20stroke-linecap%3D%22round%22%2F%3E%20%3Cpath%20d%3D%22M62%204v22c0%208%206%2010%206%2018v6%22%20fill%3D%22none%22%20stroke%3D%22%236b6b70%22%20stroke-width%3D%224.8%22%20stroke-linecap%3D%22round%22%2F%3E%20%3Cpath%20d%3D%22M62%204v22c0%208%206%2010%206%2018v6%22%20fill%3D%22none%22%20stroke%3D%22%231f1f21%22%20stroke-width%3D%223.2%22%20stroke-linecap%3D%22round%22%2F%3E%20%3Cpath%20d%3D%22M38%202v5M62%202v5%22%20stroke%3D%22%23c9ccd0%22%20stroke-width%3D%223.2%22%20stroke-linecap%3D%22round%22%2F%3E%20%3Crect%20x%3D%2216%22%20y%3D%2246%22%20width%3D%2268%22%20height%3D%2217%22%20rx%3D%223%22%20fill%3D%22%232a2a2d%22%20stroke%3D%22%236b6b70%22%20stroke-width%3D%221%22%2F%3E%20%3Ccircle%20cx%3D%2232%22%20cy%3D%2254.5%22%20r%3D%223%22%20fill%3D%22%234b4b50%22%2F%3E%3Ccircle%20cx%3D%2268%22%20cy%3D%2254.5%22%20r%3D%223%22%20fill%3D%22%234b4b50%22%2F%3E%20%3Crect%20x%3D%2218%22%20y%3D%2248%22%20width%3D%2264%22%20height%3D%223%22%20rx%3D%221.5%22%20fill%3D%22%23fff%22%20opacity%3D%22.12%22%2F%3E%20%3Crect%20x%3D%228%22%20y%3D%2262%22%20width%3D%2284%22%20height%3D%2212%22%20rx%3D%222%22%20fill%3D%22url(%23s)%22%2F%3E%20%3Crect%20x%3D%228%22%20y%3D%2274%22%20width%3D%2284%22%20height%3D%22122%22%20rx%3D%224%22%20fill%3D%22url(%23k)%22%2F%3E%20%3Crect%20x%3D%228%22%20y%3D%22150%22%20width%3D%2284%22%20height%3D%2246%22%20rx%3D%224%22%20fill%3D%22url(%23g)%22%2F%3E%20%3Crect%20x%3D%228%22%20y%3D%22150%22%20width%3D%2284%22%20height%3D%226%22%20fill%3D%22url(%23g)%22%2F%3E%20%3Crect%20x%3D%2212%22%20y%3D%2276%22%20width%3D%227%22%20height%3D%22118%22%20rx%3D%223%22%20fill%3D%22%23fff%22%20opacity%3D%22.08%22%2F%3E%20%3Ctext%20x%3D%2250%22%20y%3D%22118%22%20fill%3D%22%23e5e7eb%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2220%22%20font-weight%3D%22700%22%20text-anchor%3D%22middle%22%3E9V%3C%2Ftext%3E%20%3Ctext%20x%3D%2250%22%20y%3D%22134%22%20fill%3D%22%239ca3af%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%227.5%22%20letter-spacing%3D%22.5%22%20text-anchor%3D%22middle%22%3EALKALINE%3C%2Ftext%3E%20%3C%2Fsvg%3E",
+        "size": {
+          "width": 100,
+          "height": 200
+        },
+        "physicalSizeMm": {
+          "width": 22,
+          "height": 44
+        },
+        "powerSource": {
+          "voltage": 9
+        },
+        "customPins": [
+          {
+            "name": "+",
+            "type": "VCC",
+            "x": 38,
+            "y": 3
+          },
+          {
+            "name": "-",
+            "type": "GND",
+            "x": 62,
+            "y": 3
+          }
+        ]
+      }
+    ]
+  }
+}
