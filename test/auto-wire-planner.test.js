@@ -195,3 +195,25 @@ test('auto-wire powers output-only 5 V parts from a 5 V rail but keeps sensors a
     // The HC-SR04 echo would carry 5 V into a 3.3 V pin, so it stays on 3.3 V.
     assert.equal(mcuEnd(supplyPin('hc-sr04')), '3.3V');
 });
+
+test('Auto Wire gives an LED a PWM pin so code can dim it, and a plain pin once those run out', () => {
+    const ledPins = count => {
+        const result = planAutoWire({
+            components: [
+                { id: 'uno', componentId: 'arduino-uno' },
+                { id: 'pot', componentId: 'potentiometer' },
+                ...Array.from({ length: count }, (_, index) => ({ id: `led-${index}`, componentId: 'led' })),
+            ],
+            connections: [],
+        });
+        assert.equal(result.status, 'success');
+        return Array.from({ length: count }, (_, index) => result.connections
+            .find(connection => connection.id === `generated-wire:led-${index}:A:source`).from.pinId);
+    };
+    const pwm = ['3', '5', '6', '9', '10', '11'];
+    assert.ok(pwm.includes(ledPins(1)[0]), `LED on pin ${ledPins(1)[0]}`);
+    // The Uno has six PWM pins; the seventh LED still gets wired.
+    const seven = ledPins(7);
+    assert.equal(seven.filter(pin => pwm.includes(pin)).length, 6);
+    assert.equal(new Set(seven).size, 7);
+});

@@ -163,7 +163,9 @@ function hintedPin(component, pinId, type, state, used, i2cUsed) {
     if (!hint || hint.controllerId !== state.controller.id || used.has(hint.boardPin)) return null;
     const role = { [PIN.PWM]: 'pwm', [PIN.ANALOG]: 'analog' }[type] || 'digital';
     if (i2cUsed && Object.values(state.pins.i2c || {}).includes(hint.boardPin)) return null;
-    const allowed = [...(state.pins[role] || []), ...(role === 'digital' ? state.pins.gpio || [] : []), ...(getComponentDef(component.componentId)?.pwmOptional ? state.pins.digital || [] : [])];
+    // A part that only prefers PWM (an LED) keeps any plain pin it was given, analog pins included.
+    const plain = role === 'digital' || (role === 'pwm' && getComponentDef(component.componentId)?.pwmOptional);
+    const allowed = [...(state.pins[role] || []), ...(plain ? [...(state.pins.digital || []), ...(state.pins.gpio || [])] : [])];
     return allowed.includes(hint.boardPin) ? hint.boardPin : null;
 }
 
@@ -194,12 +196,15 @@ function simulateComponentAssignment(component, state, pinPositionFor) {
             continue;
         }
         const sourcePosition = pinPositionFor?.(component.id, pinId) || null;
-        const choose = taken => boardPinFor(type, taken, i2cUsed, definition.avoidPins || [], sourcePosition,
+        const pick = (role, taken) => boardPinFor(role, taken, i2cUsed, definition.avoidPins || [], sourcePosition,
             state.controller.id, pinPositionFor, state.pins, supplyRangeFor(component, definition));
+        // A part that only works better on PWM (an LED can dim) takes a plain pin once the PWM pins run out.
+        const choose = taken => pick(type, taken) || (type === PIN.PWM && definition.pwmOptional ? pick(PIN.DIGITAL, taken) : null);
         const hinted = pinRoleIsShared(type) ? null : hintedPin(component, pinId, type, state, used, i2cUsed);
         const boardPin = hinted || (pinRoleIsShared(type) ? choose(used) : choose(kept) || choose(used));
         if (!boardPin) return null;
-        assignments.push({ pinId, type, boardPin, fresh: !hinted });
+        const onPlainPin = type === PIN.PWM && definition.pwmOptional && !(state.pins.pwm || []).includes(boardPin);
+        assignments.push({ pinId, type: onPlainPin ? PIN.DIGITAL : type, boardPin, fresh: !hinted });
         if (!pinRoleIsShared(type)) { used.add(boardPin); kept.add(boardPin); }
         if (type === PIN.I2C_SDA || type === PIN.I2C_SCL) i2cUsed = true;
         distance += positionDistance(component, state.controller, pinId, boardPin, pinPositionFor);

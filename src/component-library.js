@@ -121,7 +121,9 @@ export const componentLibrary = {
             'A': PIN.SIGNAL,
             'C': PIN.GND,
         },
-        autoWire: { A: PIN.DIGITAL, C: PIN.GND },
+        // A PWM pin lets analogWrite dim it; a plain pin can only switch it on and off.
+        autoWire: { A: PIN.PWM, C: PIN.GND },
+        pwmOptional: true,
         needsResistor: true,
         connectorType: 'male',
         breadboard: { mountable: true, required: true, footprint: { pinSpan: 1 } },
