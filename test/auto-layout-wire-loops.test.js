@@ -120,6 +120,37 @@ test('Auto Layout keeps an LED the student joined to a resistor above the board,
     }
 });
 
+test('Auto Layout and Auto Wire follow the student when they rewire the added resistor to a pin of their own', () => {
+    for (const command of [autoLayoutPhysicalStore, autoWirePhysicalStore]) for (const removeOldWire of [false, true]) {
+        const part = (id, definitionId, x, y) => createComponentInstance({ id, definitionId,
+            footprintId: defaultFootprintForComponent(definitionId).id, x, y });
+        const store = new PhysicalCircuitStore({ load: false, routingWorker: null });
+        store.importProject(createPhysicalProject({ components: [
+            part('moved-uno', 'arduino-uno', 100, 100), part('moved-led', 'led', 40, 20),
+        ] }));
+        assert.equal(command(store).status, 'success');
+        const helper = store.project.components.find(component => component.properties?.provenance?.kind === 'generated');
+        const source = store.project.wires.find(wire => wire.id.endsWith(':source'));
+        const boardLeg = [source.from, source.to].find(ref => ref.componentId === helper.id).pinId;
+        const oldPin = [source.from, source.to].find(ref => ref.componentId === 'moved-uno').pinId;
+        const newPin = oldPin === '9' ? '8' : '9';
+        store.transaction('student-wire', project => {
+            project.wires.push({ id: 'student-wire', from: componentPinRef(helper.id, boardLeg), to: componentPinRef('moved-uno', newPin), route: { mode: 'auto', waypoints: [] } });
+            if (removeOldWire) project.wires = project.wires.filter(wire => wire.id !== source.id);
+        });
+        assert.equal(command(store).status, 'success');
+        const label = `${command.name}${removeOldWire ? ', old wire deleted' : ''}`;
+        const project = store.project;
+        assert.equal(project.components.filter(component => component.definitionId === 'resistor').length, 1, `${label}: one resistor`);
+        const boardSignal = project.wires.filter(wire => [wire.from, wire.to].some(ref => ref.componentId === 'moved-uno' && !/GND/.test(ref.pinId)));
+        assert.deepEqual(boardSignal.map(wire => wire.id), ['student-wire'], `${label}: only the student's pin ${newPin} drives the LED`);
+        assert.ok(project.wires.some(wire => [wire.from, wire.to].some(ref => ref.componentId === 'moved-led' && ref.pinId === 'A')), `${label}: the LED stays wired`);
+        const once = project.wires.map(wire => wire.id).sort();
+        command(store);
+        assert.deepEqual(store.project.wires.map(wire => wire.id).sort(), once, `${label}: a second press adds nothing`);
+    }
+});
+
 test('wires from the Uno power header to a module just below it cross the gap instead of going round the board', () => {
     // Runs last: these stand-in calibrations stay for the rest of the file.
     calibrateFreeComponentFootprint('arduino-uno', [
