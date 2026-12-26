@@ -1,5 +1,6 @@
 // Import wokwi elements (registers all custom elements globally)
 import '@wokwi/elements';
+import './components/led-glow.js';
 import './components/elera-breadboard.js';
 import './components/elera-full-breadboard.js';
 import './components/basic-part-elements.js';

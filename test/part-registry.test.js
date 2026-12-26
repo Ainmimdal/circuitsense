@@ -24,7 +24,7 @@ test('shared part definitions preserve every catalog part and canonical pin iden
 test('electrical role and Auto Wire requirement remain separate semantics', () => {
     const ledAnode = getPartDefinition('led').pins.find(pin => pin.id === 'A');
     assert.equal(ledAnode.electricalRole, 'SIGNAL');
-    assert.equal(ledAnode.autoWireRequirement, 'DIGITAL');
+    assert.equal(ledAnode.autoWireRequirement, 'PWM');
 });
 
 test('every calibrated rigid package preserves exact 2.54 mm grid vectors and one scalar coordinate system', () => {

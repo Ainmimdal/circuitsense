@@ -342,7 +342,8 @@ export function createCircuitSimulation(project) {
             const { simulation, pin } = part;
             if (simulation.kind === 'led') {
                 const brightness = glow.get(`${part.id}:null`);
-                components[part.id] = { value: brightness > .02, brightness: Math.max(.25, brightness) };
+                // The canvas keeps the dimmest lit LED faintly visible (src/components/led-glow.js).
+                components[part.id] = { value: brightness > .02, brightness };
             } else if (simulation.kind === 'rgb-led') {
                 components[part.id] = Object.fromEntries(Object.keys(simulation.channels).map(prop => [prop, glow.get(`${part.id}:${prop}`)]));
             } else if (simulation.kind === 'led-array') {
