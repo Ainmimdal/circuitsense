@@ -866,7 +866,11 @@ function adoptSeriesResistors(project, controller, members) {
     for (const resistor of members) {
         if (resistor.definitionId !== 'resistor' || resistor.placement?.type !== 'free' ||
             resistor.properties?.provenance || resistor.properties?.locked) continue;
-        const wires = connections.filter(wire => endpointFor(wire, resistor.id));
+        // A wire the student drew from the LED to the resistor is also in the
+        // planned connections the other way round: count it once.
+        const pairKey = wire => [`${wire.from.componentId}:${wire.from.pinId}`, `${wire.to.componentId}:${wire.to.pinId}`].sort().join('|');
+        const wires = connections.filter(wire => endpointFor(wire, resistor.id))
+            .filter((wire, index, list) => list.findIndex(other => pairKey(other) === pairKey(wire)) === index);
         if (wires.length !== 2) continue;
         if (new Set(wires.map(wire => endpointFor(wire, resistor.id).pinId)).size !== 2) continue;
         const others = wires.map(wire => otherEndpoint(wire, resistor.id));

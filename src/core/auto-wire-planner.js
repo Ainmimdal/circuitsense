@@ -321,8 +321,10 @@ export function planAutoWire({
                 // When they already wired it to a board pin, that wire stays the only one.
                 if (!series.fedBy) nextConnections.push(
                     { id: connectionId(component.id, pinId, 'source'), from: endpoint(plan.controller.id, boardPin), to: endpoint(series.componentId, series.farPin), generated: true });
+                const loadId = connectionId(component.id, pinId, 'load');
+                nextConnections = nextConnections.filter(connection => connection.id !== loadId);
                 nextConnections.push(
-                    { id: connectionId(component.id, pinId, 'load'), from: endpoint(series.componentId, series.nearPin), to: endpoint(component.id, pinId), generated: true },
+                    { id: loadId, from: endpoint(series.componentId, series.nearPin), to: endpoint(component.id, pinId), generated: true },
                 );
             } else if (addLedResistors && definition.needsResistor && [PIN.DIGITAL, PIN.PWM, PIN.SIGNAL].includes(type)) {
                 // One resistor per driven leg: an RGB LED gets three.

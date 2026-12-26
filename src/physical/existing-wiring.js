@@ -191,27 +191,37 @@ export function readExistingWiring(project) {
     // still free, is the one meant for an LED that still needs one. Auto Wire
     // only joins that free leg to the LED and keeps the student's board pin.
     const signalPinOf = ref => boards.has(ref.componentId) && !isPowerPin(ref) && !isGroundPin(ref);
-    const fed = resistors.filter(component => !isGenerated(component) &&
-        resistorOhms(component) >= LED_RESISTOR_MIN && resistorOhms(component) <= LED_RESISTOR_MAX)
+    // The same goes for the resistor Auto Wire added last time, when the
+    // student has since moved its board wire to a pin of their own.
+    const generatedLoad = component => (project.wires || []).filter(wire => wire.properties?.generated)
+        .flatMap(wire => [[wire.from, wire.to], [wire.to, wire.from]])
+        .find(([near, far]) => near.componentId === component.id && far.componentId === component.properties.provenance.ownerId);
+    const fed = resistors.filter(component => resistorOhms(component) >= LED_RESISTOR_MIN && resistorOhms(component) <= LED_RESISTOR_MAX)
         .flatMap(component => ['1', '2'].map(pinId => {
             const freePin = pinId === '1' ? '2' : '1';
             const near = pinsWith(component.id, pinId).filter(ref => ref.componentId !== component.id);
             const loose = pinsWith(component.id, freePin).every(ref => ref.componentId === component.id);
-            return near.length === 1 && signalPinOf(near[0]) && loose
-                ? { componentId: component.id, nearPin: freePin, farPin: pinId,
-                    fedBy: { controllerId: near[0].componentId, boardPin: near[0].pinId } }
-                : null;
+            if (near.length !== 1 || !signalPinOf(near[0]) || !loose) return null;
+            const load = isGenerated(component) ? generatedLoad(component) : null;
+            if (isGenerated(component) && load?.[0].pinId !== freePin) return null;
+            return { componentId: component.id, nearPin: freePin, farPin: pinId,
+                fedBy: { controllerId: near[0].componentId, boardPin: near[0].pinId },
+                ...(load ? { helperFor: { componentId: load[1].componentId, pinId: load[1].pinId } } : {}) };
         })).filter(Boolean);
     for (const [componentId, record] of wiring) {
         const definition = getComponentDef(byId.get(componentId).definitionId);
         if (!definition.needsResistor) continue;
         for (const [pinId, type] of Object.entries(definition.autoWire)) {
             if (isSupply(type) || record.wiredPins[pinId] || record.seriesParts[pinId]) continue;
-            const part = fed.find(item => !taken.has(item.componentId));
-            if (!part) break;
+            const free = fed.filter(item => !taken.has(item.componentId));
+            const part = free.find(item => item.helperFor?.componentId === componentId && item.helperFor.pinId === pinId) ||
+                free.find(item => !item.helperFor);
+            if (!part) continue;
             taken.add(part.componentId);
-            record.seriesParts[pinId] = { ...part, joined: false };
+            const { helperFor, ...series } = part;
+            record.seriesParts[pinId] = { ...series, joined: false };
             record.requestedPins = { ...record.requestedPins, [pinId]: part.fedBy };
+            if (helperFor) record.keepHelpers.push(part.componentId);
         }
     }
 
