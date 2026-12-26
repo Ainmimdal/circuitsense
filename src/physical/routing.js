@@ -440,7 +440,8 @@ function routeContext(project, wire, snapshot = routingSnapshot(project)) {
         .map(obstacle => reachableObstacle(obstacle, holes)).filter(Boolean);
     const boards = snapshot.boards.filter(board => endpointSurfaceIds.has(board.surfaceId));
     return { wire, from, to, obstacles, boards, fromDirection, toDirection,
-        escape1, escape2, netType: classifyWire(wire), busKey, busLane, controllerIndex };
+        escape1, escape2, lane1: snapshot.laneFor(wire, wire.from), lane2: snapshot.laneFor(wire, wire.to),
+        netType: classifyWire(wire), busKey, busLane, controllerIndex };
 }
 
 function pathClear(points, obstacles) {
@@ -865,23 +866,28 @@ function finalizeAutomaticRoute(points, context) {
 }
 
 /**
- * Two part pins that face each other across a short gap, such as an LED leg
- * pointing down at a resistor leg pointing up, each need a straight exit that
- * clears their own part. When those exits overshoot each other, joining them
- * would loop back over itself. Meet halfway instead: one short jog between
- * the two legs, which is how a person would draw it.
+ * Two pins that face each other across a short gap, such as an LED leg
+ * pointing down at a resistor leg pointing up, or a module under the board
+ * whose pins point up at the Uno's power header, each need a straight exit
+ * that clears their own part. When those exits overshoot each other, the
+ * normal route has to double back. Meet in the gap instead with one jog,
+ * which is how a person would draw it. Wires that share a header keep apart:
+ * each one's jog is moved by the difference of its lanes at the two ends.
  */
 function facingPinsPath(context) {
     const { wire, from, to, fromDirection, toDirection, escape1, escape2 } = context;
     if (wire.from?.type !== 'component-pin' || wire.to?.type !== 'component-pin') return null;
     const vertical = (fromDirection === 'down' && toDirection === 'up') || (fromDirection === 'up' && toDirection === 'down');
     const horizontal = (fromDirection === 'right' && toDirection === 'left') || (fromDirection === 'left' && toDirection === 'right');
-    if ((!vertical && !horizontal) || context.controllerIndex >= 0) return null;
+    if (!vertical && !horizontal) return null;
     const axis = vertical ? 'y' : 'x', cross = vertical ? 'x' : 'y';
     const sign = ['down', 'right'].includes(fromDirection) ? 1 : -1;
-    if ((to[axis] - from[axis]) * sign <= 1e-6) return null;
+    const gap = (to[axis] - from[axis]) * sign;
+    if (gap <= 1e-6) return null;
     if ((escape1[axis] - escape2[axis]) * sign <= 1e-6) return null;
-    const middle = (from[axis] + to[axis]) / 2;
+    const inset = Math.min(0.5, gap / 4);
+    const offset = Math.max(inset - gap / 2, Math.min(gap / 2 - inset, context.lane1 - context.lane2));
+    const middle = (from[axis] + to[axis]) / 2 + sign * offset;
     const points = cleanPoints([from, { [axis]: middle, [cross]: from[cross] }, { [axis]: middle, [cross]: to[cross] }, to]);
     const endpointIds = new Set([wire.from.componentId, wire.to.componentId]);
     const others = context.obstacles.filter(obstacle => !endpointIds.has(obstacle.id));
@@ -890,8 +896,14 @@ function facingPinsPath(context) {
 
 function routedContext(context, usedRoutes) {
     if (context.wire.route?.mode === 'manual') return cleanPoints([context.from, ...(context.wire.route.waypoints || []), context.to]);
+    const routed = routedAutomatic(context, usedRoutes);
     const facing = facingPinsPath(context);
-    if (facing) return facing;
+    // Only a route that doubles back is replaced; one that already runs
+    // straight across the gap keeps its lane.
+    return facing && routeLength(routed) > routeLength(facing) + 0.5 ? facing : routed;
+}
+
+function routedAutomatic(context, usedRoutes) {
     const busPath = directBusPath(context);
     if (busPath) {
         return finalizeAutomaticRoute([context.from, context.escape1, ...busPath.slice(1, -1), context.escape2, context.to], context);

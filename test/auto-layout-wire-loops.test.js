@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { PhysicalCircuitStore } from '../src/physical/circuit-store.js';
 import { autoLayoutPhysicalStore } from '../src/physical/automation.js';
 import { componentPinRef, createComponentInstance, createPhysicalProject, resolveConnectionWorldPoint } from '../src/physical/model.js';
-import { defaultFootprintForComponent } from '../src/physical/footprints.js';
+import { calibrateFreeComponentFootprint, defaultFootprintForComponent } from '../src/physical/footprints.js';
 import { routeAllWires, routeSegments } from '../src/physical/routing.js';
 
 // Kept apart from physical-automation.test.js, which recalibrates the Uno's
@@ -75,4 +75,39 @@ test('Auto Layout lines a student-placed LED resistor up with its LED and keeps 
     const once = structuredClone(project.components);
     autoLayoutPhysicalStore(store);
     assert.deepEqual(store.project.components, once, 'a second Auto Layout changes nothing');
+});
+
+test('wires from the Uno power header to a module just below it cross the gap instead of going round the board', () => {
+    // Runs last: these stand-in calibrations stay for the rest of the file.
+    calibrateFreeComponentFootprint('arduino-uno', [
+        { pinId: '5V', x: 30, y: 39 }, { pinId: 'GND.2', x: 34, y: 39 },
+        { pinId: 'A0', x: 40, y: 39 }, { pinId: 'A3', x: 47.62, y: 39 }, { pinId: '2', x: 10, y: 0 },
+    ]);
+    calibrateFreeComponentFootprint('ntc-temperature-sensor', { routingBounds: { x: 0, y: 0, width: 35.8, height: 19 }, pins: [
+        { pinId: 'GND', x: 35.8, y: 6.96 }, { pinId: 'VCC', x: 35.8, y: 9.5 }, { pinId: 'OUT', x: 35.8, y: 12.04 },
+    ] });
+    const uno = createComponentInstance({ id: 'gap-uno', definitionId: 'arduino-uno',
+        footprintId: defaultFootprintForComponent('arduino-uno').id, x: 28, y: 63 });
+    const module = createComponentInstance({ id: 'gap-ntc', definitionId: 'ntc-temperature-sensor',
+        footprintId: defaultFootprintForComponent('ntc-temperature-sensor').id, x: 80, y: 160, rotation: 270 });
+    const wire = (id, from, to) => ({ id, from: componentPinRef(uno.id, from), to: componentPinRef(module.id, to), route: { mode: 'auto', waypoints: [] } });
+    const project = createPhysicalProject({ components: [uno, module], wires: [
+        wire('power', '5V', 'VCC'), wire('ground', 'GND.2', 'GND'), wire('signal', 'A0', 'OUT'),
+    ] });
+    // The picture from 26 December: the module's power pin sits under A3,
+    // 7.6 mm below the header.
+    const a3 = resolveConnectionWorldPoint(project, componentPinRef(uno.id, 'A3'));
+    const vcc = resolveConnectionWorldPoint(project, componentPinRef(module.id, 'VCC'));
+    project.components[1].placement.position.x += a3.x - vcc.x;
+    project.components[1].placement.position.y += a3.y + 7.6 - vcc.y;
+    const routes = routeAllWires(project);
+    for (const item of project.wires) {
+        const points = routes.get(item.id);
+        const from = resolveConnectionWorldPoint(project, item.from), to = resolveConnectionWorldPoint(project, item.to);
+        assert.equal(routeLoopsOnItself(points), false, `${item.id}: ${JSON.stringify(points)}`);
+        assert.ok(points.every(point => point.y >= from.y - 1e-6 && point.y <= to.y + 1e-6),
+            `${item.id} stays in the gap between the header and the module: ${JSON.stringify(points)}`);
+    }
+    const jogs = project.wires.map(item => routes.get(item.id)[1]?.y).filter(Number.isFinite);
+    assert.equal(new Set(jogs.map(y => y.toFixed(3))).size, jogs.length, 'each wire crosses on its own lane');
 });
