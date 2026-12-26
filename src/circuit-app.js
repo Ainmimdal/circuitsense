@@ -20,6 +20,7 @@ import { activityLog, logActivity } from './persistence/activity-log.js';
 import { installActivityHooks } from './persistence/activity-hooks.js';
 import { decodeShareHash, encodeShareHash, MAX_SHARE_LINK_LENGTH, publishedProjectId } from './persistence/share-link.js';
 import { TOOLBAR_FOLDS, findFoldLevel, foldClassesFor } from './core/toolbar-overflow.js';
+import { withProjectParts } from './core/project-parts.js';
 
 const COMPLETED_LESSONS_KEY = 'elera_completed_lessons';
 const SKIPPED_LESSONS_KEY = 'elera_skipped_lessons';
@@ -553,7 +554,7 @@ class CircuitApp extends LitElement {
     async _saveProject() {
         physicalCircuitStore.save();
         const id = projectLibrary.getCurrentProjectId();
-        const saved = id ? await projectLibrary.update(id, physicalCircuitStore.project) : null;
+        const saved = id ? await projectLibrary.update(id, withProjectParts(physicalCircuitStore.project)) : null;
         logActivity('save_pressed', { project: saved?.name || null });
         if (!saved) {
             this._openProjects({ promptName: true });

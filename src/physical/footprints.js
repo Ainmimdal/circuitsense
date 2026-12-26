@@ -231,6 +231,21 @@ function generatedPhysicalDefinition(id) {
     const source = componentLibrary[id];
     if (!source || source.isBreadboard) return null;
     const part = getPartDefinition(id);
+    if (source.type === 'custom' && source.chipPackage && FOOTPRINTS[source.chipPackage]) {
+        // A chip made in the component builder reuses the shared DIP package and drawing.
+        const chip = deepFreeze({
+            id,
+            name: source.name || id,
+            electricalPins: FOOTPRINTS[source.chipPackage].pins.map(({ pinId }) => {
+                const pin = part?.pins?.find(item => item.id === pinId);
+                return { id: pinId, name: pin?.label || `Pin ${pinId}`, role: pin?.electricalRole || null };
+            }),
+            defaultFootprintId: source.chipPackage,
+            visual: { kind: 'dip', label: source.chipLabel || source.name || id },
+        });
+        generatedComponents.set(id, chip);
+        return chip;
+    }
     const pinIds = part?.pins?.map(pin => pin.id) || libraryPinIds(source);
     const calibratedPackages = getCalibratedPackageDefinitions(id);
     const calibratedFootprint = calibratedPackages.find(footprint => footprint.id === source.breadboard?.footprintId)

@@ -13,7 +13,7 @@
  * unsafe or cannot work (VAL-03).
  */
 
-import { getComponentDef, PIN } from '../component-library.js';
+import { getComponentDef, PIN, powerSourceVoltage } from '../component-library.js';
 import {
     pinCompatibility, PIN_CAPABILITY, requiredControllerCapabilities, supplyPinVoltage,
 } from '../core/pin-capabilities.js';
@@ -114,6 +114,23 @@ function buildNetIndex(project, connectivity) {
 
 function otherComponents(members, componentId) {
     return members.filter(member => member.component.id !== componentId);
+}
+
+/** A battery or other supply part: its VCC pin is a power pin, its GND pin a ground pin. */
+function isPowerSource(definition) {
+    return powerSourceVoltage(definition) !== null;
+}
+
+function sourcePinsIn(members) {
+    return members.filter(member => isPowerSource(member.definition));
+}
+
+function isSourcePower(member) {
+    return electricalRole(member.definition, member.pinId) === PIN.VCC;
+}
+
+function isSourceGround(member) {
+    return electricalRole(member.definition, member.pinId) === PIN.GND;
 }
 
 function controllerPinsIn(members) {
@@ -338,6 +355,17 @@ function ruleSupplyShorts(project, index, results) {
                 power[0].component.id, 'fire', { pinName: power[0].pinId }));
             continue;
         }
+        const sources = sourcePinsIn(index.pinsOn(root));
+        const sourcePower = sources.find(isSourcePower);
+        const otherGround = sources.find(isSourceGround) || ground[0];
+        const otherPower = sourcePower || power[0];
+        if (otherPower && otherGround && (sourcePower || sources.some(isSourceGround))) {
+            const name = member => `${member.definition.name} ${member.pinId}`;
+            results.push(issue(`source-short:${otherPower.component.id}:${otherPower.pinId}`, SEV.ERROR,
+                `Short circuit: ${name(otherPower)} is connected straight to ${name(otherGround)}. Take that wire out before you connect the battery.`,
+                otherPower.component.id, 'fire', { pinName: otherPower.pinId }));
+            continue;
+        }
         // Two rails at the same voltage (Franzininho VCC.1/VCC.2) may be joined.
         const distinctSupplies = new Map(power.map(member => [`${member.component.id}:${member.pinId}`, member]));
         const sameBoardSupplies = [...distinctSupplies.values()].filter(member => member.component.id === power[0]?.component.id);
@@ -354,7 +382,7 @@ function ruleSupplyShorts(project, index, results) {
 function ruleSupplyPins(project, index, results) {
     for (const component of project.components || []) {
         const definition = getComponentDef(component.definitionId);
-        if (!definition || isController(definition) || isPassive(definition)) continue;
+        if (!definition || isController(definition) || isPassive(definition) || isPowerSource(definition)) continue;
         if (!isWired(component, index)) continue;
         for (const pinId of componentPinIds(component)) {
             const role = electricalRole(definition, pinId);
@@ -369,15 +397,18 @@ function ruleSupplyPins(project, index, results) {
                 continue;
             }
             const controllers = controllerPinsIn(others);
-            const wrong = controllers.find(member => wantPower ? isGroundPin(member) : isPowerPin(member));
-            const right = controllers.some(member => wantPower ? isPowerPin(member) : isGroundPin(member));
+            const sources = sourcePinsIn(others);
+            const wrong = controllers.find(member => wantPower ? isGroundPin(member) : isPowerPin(member))
+                || sources.find(member => wantPower ? isSourceGround(member) : isSourcePower(member));
+            const right = controllers.some(member => wantPower ? isPowerPin(member) : isGroundPin(member))
+                || sources.some(member => wantPower ? isSourcePower(member) : isSourceGround(member));
             if (wrong && !right) {
                 results.push(issue(`reversed-supply:${component.id}:${pinId}`, SEV.ERROR,
                     `${displayName(component)} pin ${pinId} should go to ${label}, but it is connected to ${wrong.definition.name} ${wrong.pinId}.`,
                     component.id, 'fire', { pinName: pinId, relatedIds: [wrong.component.id] }));
             } else if (!right && !others.some(member => leadsOn(member.definition))) {
                 results.push(issue(`no-supply:${component.id}:${pinId}`, SEV.WARNING,
-                    `${displayName(component)} pin ${pinId} is wired, but its net never reaches a controller ${wantPower ? 'power' : 'ground'} pin.`,
+                    `${displayName(component)} pin ${pinId} is wired, but its net never reaches a ${wantPower ? 'power' : 'ground'} pin on a board or battery.`,
                     component.id, 'plug', { pinName: pinId }));
             }
         }
@@ -632,6 +663,8 @@ function firstShortedPair(component, pins, groups, definition, connectivity) {
         // Repeated supply pins (GND.1/GND.2) are meant to share a net.
         const roleA = electricalRole(definition, a);
         if (roleA && SUPPLY_ROLES.has(roleA) && roleA === electricalRole(definition, b)) continue;
+        // A chip input tied to its own supply pin (LM386 pin 2 to pin 4) is a normal connection.
+        if (definition.chipPackage && [a, b].some(pinId => SUPPLY_ROLES.has(electricalRole(definition, pinId)))) continue;
         if (a.split('.')[0] === b.split('.')[0]) continue;
         // Two legs in one breadboard strip are reported by the placement check.
         const holeA = connectivity.resolveElectricalGroup(component.id, a);

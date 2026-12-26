@@ -2069,8 +2069,12 @@ class CircuitCanvas extends LitElement {
             radius: .38, fill: '#a1a1aa', listening: false,
         }));
         const label = getPhysicalComponentDefinition(component.definitionId)?.visual?.label || `DIP-${footprint.pinCount}`;
+        // Keep the marking readable when the chip is turned round on the board.
+        const upsideDown = Math.abs((((component.placement?.rotation || 0) % 360) + 360) % 360 - 180) < 45;
+        const labelWidth = right - left - 1;
         group.add(new Konva.Text({
-            x: left + .5, y: (bodyTop + bodyBottom) / 2 - .85, width: right - left - 1,
+            x: left + .5 + labelWidth / 2, y: (bodyTop + bodyBottom) / 2, width: labelWidth,
+            offsetX: labelWidth / 2, offsetY: .85, rotation: upsideDown ? 180 : 0,
             text: label, align: 'center', fontSize: 1.55, fill: '#d4d4d8', listening: false,
         }));
     }

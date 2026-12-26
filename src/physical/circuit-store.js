@@ -6,6 +6,7 @@ import { createRoutingWorkerClient } from './routing-worker-client.js';
 import { moveWireRouteEndpoints } from './wire-edit.js';
 import { setWireColorCommand } from './commands.js';
 import { loadEditorPreferences, saveEditorPreferences } from '../core/editor-preferences.js';
+import { installProjectParts, withProjectParts } from '../core/project-parts.js';
 
 const STORAGE_KEY = 'elera_physical_project_v5_empty_workspace';
 
@@ -84,7 +85,10 @@ export class PhysicalCircuitStore extends EventTarget {
         if (typeof localStorage === 'undefined') return defaultProject();
         try {
             const raw = localStorage.getItem(STORAGE_KEY);
-            return raw ? normalizePersistedProject(JSON.parse(raw)) : emptyProject();
+            if (!raw) return emptyProject();
+            const project = normalizePersistedProject(JSON.parse(raw));
+            installProjectParts(project);
+            return project;
         } catch (error) {
             console.warn('[Elera] Physical project could not be loaded; using a new semantic project.', error);
             return emptyProject();
@@ -255,12 +259,13 @@ export class PhysicalCircuitStore extends EventTarget {
     }
 
     exportProject() {
-        return JSON.stringify(this.project, null, 2);
+        return JSON.stringify(withProjectParts(this.project), null, 2);
     }
 
     importProject(value) {
         const parsed = typeof value === 'string' ? JSON.parse(value) : value;
         this.project = normalizePersistedProject(parsed);
+        installProjectParts(this.project);
         this.history = [structuredClone(this.project)];
         this.historyIndex = 0;
         this.nextComponentId = this.#nextSuffix('part');
