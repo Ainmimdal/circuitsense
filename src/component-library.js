@@ -952,6 +952,39 @@ export function registerCustomComponent(componentDef, { persist = true } = {}) {
     return normalized;
 }
 
+/**
+ * Take a part the student made out of "My parts" (removed = true), or put it back (removed = false).
+ * The drawing itself stays on this device, so a saved project or share link that uses the part,
+ * even one saved before projects carried their parts, still opens with it.
+ * Only parts made in the builder can be removed. Returns true when the part was found.
+ */
+export function setCustomComponentRemoved(componentId, removed = true) {
+    const component = componentLibrary[componentId];
+    if (component?.type !== 'custom') return false;
+    if (Boolean(component.removedFromLibrary) === Boolean(removed)) return true;
+    if (typeof localStorage !== 'undefined') {
+        const stored = getStoredCustomComponents();
+        const record = stored.find(item => item.id === componentId);
+        if (record) {
+            if (removed) record.removedFromLibrary = true;
+            else delete record.removedFromLibrary;
+            try {
+                localStorage.setItem(CUSTOM_COMPONENTS_KEY, JSON.stringify(stored));
+            } catch (error) {
+                console.warn('[Elera] Could not store custom component:', error);
+            }
+        }
+    }
+    if (removed) component.removedFromLibrary = true;
+    else delete component.removedFromLibrary;
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('elera-custom-components-change', {
+            detail: { component, removed: Boolean(removed) },
+        }));
+    }
+    return true;
+}
+
 /** Register a normalized catalog definition from a trusted importer. */
 export function registerComponentDefinition(componentDef, { notify = true } = {}) {
     if (!componentDef?.id || !componentDef?.name || !componentDef?.size) {
