@@ -2,7 +2,8 @@
 // storage. A project file, share link or saved project carries copies of the
 // ones it uses (project.properties.customParts), so the circuit opens on any
 // device. Opening it adds the missing parts to "My parts"; a part already on
-// the device is kept as the student last edited it.
+// the device is kept as the student last edited it, unless the project's copy
+// has a higher revision number (a redrawn example part).
 
 import { componentLibrary, registerCustomComponent } from '../component-library.js';
 
@@ -29,7 +30,9 @@ export function withProjectParts(project) {
 export function installProjectParts(project) {
     let added = 0;
     for (const definition of project?.properties?.customParts || []) {
-        if (!definition?.id || componentLibrary[definition.id]) continue;
+        const local = componentLibrary[definition?.id];
+        // A part on this device wins, unless the project carries a newer drawing of it (revision).
+        if (!definition?.id || (local && !(Number(definition.revision) > Number(local.revision || 0)))) continue;
         // A full browser storage still opens the circuit; the part is then kept for this visit only.
         const saved = registerCustomComponent(definition) || registerCustomComponent(definition, { persist: false });
         if (saved) added++;
