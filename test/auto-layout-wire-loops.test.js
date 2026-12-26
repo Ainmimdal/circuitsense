@@ -185,3 +185,32 @@ test('wires from the Uno power header to a module just below it cross the gap in
     const jogs = project.wires.map(item => routes.get(item.id)[1]?.y).filter(Number.isFinite);
     assert.equal(new Set(jogs.map(y => y.toFixed(3))).size, jogs.length, 'each wire crosses on its own lane');
 });
+
+test('Auto Layout tidies a circuit the student wired by hand, keeps their pins, and a second press leaves it alone', () => {
+    const part = (id, definitionId, x, y) => createComponentInstance({ id, definitionId,
+        footprintId: defaultFootprintForComponent(definitionId).id, x, y });
+    const pin = (componentId, pinId) => componentPinRef(componentId, pinId);
+    const hand = (id, from, to) => ({ id, from, to, route: { mode: 'manual', waypoints: [] }, properties: {} });
+    const store = new PhysicalCircuitStore({ load: false, routingWorker: null });
+    // The circuit from 26 December, every wire drawn by hand.
+    store.importProject(createPhysicalProject({ components: [
+        part('hand-uno', 'arduino-uno', 114, 62), part('hand-pot', 'potentiometer', 102, 41), part('hand-servo', 'servo', 212, 64),
+    ], wires: [
+        hand('w-pot-vcc', pin('hand-pot', 'VCC'), pin('hand-uno', '5V')), hand('w-pot-gnd', pin('hand-pot', 'GND'), pin('hand-uno', 'GND.2')),
+        hand('w-pot-sig', pin('hand-pot', 'SIG'), pin('hand-uno', 'A2')), hand('w-servo-gnd', pin('hand-servo', 'GND'), pin('hand-uno', 'GND.3')),
+        hand('w-servo-vin', pin('hand-servo', 'V+'), pin('hand-uno', 'VIN')), hand('w-servo-pwm', pin('hand-servo', 'PWM'), pin('hand-uno', '3')),
+    ] }));
+    const pins = () => store.project.wires.map(wire => [`${wire.from.componentId}.${wire.from.pinId}`, `${wire.to.componentId}.${wire.to.pinId}`].sort().join('-')).sort();
+    const places = () => store.project.components.map(component => ({ ...component.placement.position }));
+    const wired = pins(), scattered = places();
+    const first = autoLayoutPhysicalStore(store);
+    assert.equal(first.status, 'success');
+    assert.equal(first.keptInPlace, false, 'Auto Layout arranges the parts');
+    assert.notDeepEqual(places(), scattered, 'the parts move');
+    assert.deepEqual(pins(), wired, 'every wire stays on the pins the student chose');
+    const tidy = places();
+    const second = autoLayoutPhysicalStore(store);
+    assert.equal(second.keptInPlace, true, 'a tidy circuit is left as it is');
+    assert.deepEqual(places(), tidy);
+    assert.deepEqual(pins(), wired);
+});

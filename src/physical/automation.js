@@ -1026,7 +1026,10 @@ export function routePhysicalStore(store) {
 // Moving parts has to be worth it: a tidy circuit the student built is left as
 // it is. Parts on top of each other or hanging off the board are not tidy.
 const HAND_WIRED_BENEFIT = .7;
-const WORTH_MOVING = 1.1;
+// Auto Layout keeps the parts where they are only when they already read at
+// least as well as its own arrangement, so pressing it again changes nothing,
+// but any tidier arrangement it finds is used.
+const WORTH_MOVING = 1;
 const LOOSE_RESISTOR_COST = 60;
 const UNTIDY_PARTS_COST = 15;
 
@@ -1260,7 +1263,8 @@ export function planWiredProject(project, { componentIds = null, requestedPins =
         const second = wiredArrangement(first.project, componentIds, { preferences, requestedPins }).best;
         const best = second && second.cost.total < first.cost.total ? second : first;
         // Arranging twice should not shuffle a circuit that is tidy already.
-        return { ...wireResult, project: alreadyTidy(project, best) || best.project, layout: best.layout };
+        const kept = alreadyTidy(project, best);
+        return { ...wireResult, project: kept || best.project, layout: best.layout, keptInPlace: Boolean(kept) };
     }
     const { result, eligible } = buildAutoWirePlan(project, componentIds, preferences, requestedPins);
     if (result.status !== 'success') return publicWireResult(result, eligible);
@@ -1281,8 +1285,8 @@ export function autoLayoutPhysicalStore(store, { wire = true, componentIds = nul
         store.transaction('auto-layout', project => Object.assign(project, arranged));
         return { status: 'success', wireResult: null, layout };
     }
-    const { project: arranged, layout, ...wireResult } = planWiredProject(store.project, { componentIds, arrange: true });
+    const { project: arranged, layout, keptInPlace, ...wireResult } = planWiredProject(store.project, { componentIds, arrange: true });
     if (!arranged) return wireResult;
     store.transaction('auto-layout', project => Object.assign(project, arranged));
-    return { status: 'success', wireResult, layout };
+    return { status: 'success', wireResult, layout, keptInPlace };
 }
