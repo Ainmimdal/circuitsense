@@ -853,6 +853,37 @@ function stackSurface(project, controller, surface, placed) {
     }
 }
 
+/**
+ * A resistor the student placed themselves, wired only between a controller
+ * pin and one part (the usual LED resistor), is laid out exactly like the one
+ * Auto Wire would add: in line with that part's leg. It is treated as that
+ * part's helper for the duration of the layout only, and keeps its own
+ * properties afterwards. Returns the function that hands them back.
+ */
+function adoptSeriesResistors(project, controller, members) {
+    const adopted = [], owners = new Set();
+    const connections = componentConnections(project);
+    for (const resistor of members) {
+        if (resistor.definitionId !== 'resistor' || resistor.placement?.type !== 'free' ||
+            resistor.properties?.provenance || resistor.properties?.locked) continue;
+        const wires = connections.filter(wire => endpointFor(wire, resistor.id));
+        if (wires.length !== 2) continue;
+        if (new Set(wires.map(wire => endpointFor(wire, resistor.id).pinId)).size !== 2) continue;
+        const others = wires.map(wire => otherEndpoint(wire, resistor.id));
+        const controllerSide = others.findIndex(ref => ref.componentId === controller.id && !isPowerPin(ref.pinId));
+        const ownerSide = others.findIndex(ref => ref.componentId !== controller.id && ref.componentId !== resistor.id);
+        if (controllerSide < 0 || ownerSide < 0 || controllerSide === ownerSide) continue;
+        const owner = members.find(component => component.id === others[ownerSide].componentId);
+        if (!owner || owner.definitionId === 'resistor' || owner.placement?.type !== 'free' ||
+            owner.properties?.provenance?.kind === 'generated' || owners.has(owner.id) ||
+            helpersFor(project, owner.id).length) continue;
+        owners.add(owner.id);
+        adopted.push({ component: resistor, properties: resistor.properties });
+        resistor.properties = { ...resistor.properties, provenance: { kind: 'generated', ownerId: owner.id, controllerId: controller.id } };
+    }
+    return () => adopted.forEach(({ component, properties }) => { component.properties = properties; });
+}
+
 function layoutProject(project, { mountGeneratedHelpers = false, facing = null, nets = null, modules = 'pins' } = {}) {
     const controllers = project.components.filter(isController).sort((a, b) => stableCompare(a.id, b.id));
     if (!controllers.length) return { clusters: [] };
@@ -870,6 +901,7 @@ function layoutProject(project, { mountGeneratedHelpers = false, facing = null, 
             placeOwnedSurface(project, controller, surface, ownership, { mountGeneratedHelpers, facing, nets });
             stackSurface(project, controller, surface, surfaces.slice(0, index));
         });
+        const releaseSeriesResistors = surfaces.length ? () => {} : adoptSeriesResistors(project, controller, members);
         if (modules === 'beside' && surfaces.length) placeOwnersBeside(project, controller, members, surfaces);
         else placeDirectOwners(project, controller, members);
         separateFreeComponentsFromSurfaces(project, members, surfaces);
@@ -878,6 +910,7 @@ function layoutProject(project, { mountGeneratedHelpers = false, facing = null, 
             controller.id,
             members.map(component => component.id),
         );
+        releaseSeriesResistors();
 
         const componentIds = new Set([controller.id, ...members.map(component => component.id)]);
         const before = clusterBounds(project, componentIds, surfaces);

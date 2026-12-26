@@ -864,8 +864,34 @@ function finalizeAutomaticRoute(points, context) {
     return pathClearForContext(finalCandidate, context) ? finalCandidate : withoutHairpins;
 }
 
+/**
+ * Two part pins that face each other across a short gap, such as an LED leg
+ * pointing down at a resistor leg pointing up, each need a straight exit that
+ * clears their own part. When those exits overshoot each other, joining them
+ * would loop back over itself. Meet halfway instead: one short jog between
+ * the two legs, which is how a person would draw it.
+ */
+function facingPinsPath(context) {
+    const { wire, from, to, fromDirection, toDirection, escape1, escape2 } = context;
+    if (wire.from?.type !== 'component-pin' || wire.to?.type !== 'component-pin') return null;
+    const vertical = (fromDirection === 'down' && toDirection === 'up') || (fromDirection === 'up' && toDirection === 'down');
+    const horizontal = (fromDirection === 'right' && toDirection === 'left') || (fromDirection === 'left' && toDirection === 'right');
+    if ((!vertical && !horizontal) || context.controllerIndex >= 0) return null;
+    const axis = vertical ? 'y' : 'x', cross = vertical ? 'x' : 'y';
+    const sign = ['down', 'right'].includes(fromDirection) ? 1 : -1;
+    if ((to[axis] - from[axis]) * sign <= 1e-6) return null;
+    if ((escape1[axis] - escape2[axis]) * sign <= 1e-6) return null;
+    const middle = (from[axis] + to[axis]) / 2;
+    const points = cleanPoints([from, { [axis]: middle, [cross]: from[cross] }, { [axis]: middle, [cross]: to[cross] }, to]);
+    const endpointIds = new Set([wire.from.componentId, wire.to.componentId]);
+    const others = context.obstacles.filter(obstacle => !endpointIds.has(obstacle.id));
+    return pathClear(points, others) ? points : null;
+}
+
 function routedContext(context, usedRoutes) {
     if (context.wire.route?.mode === 'manual') return cleanPoints([context.from, ...(context.wire.route.waypoints || []), context.to]);
+    const facing = facingPinsPath(context);
+    if (facing) return facing;
     const busPath = directBusPath(context);
     if (busPath) {
         return finalizeAutomaticRoute([context.from, context.escape1, ...busPath.slice(1, -1), context.escape2, context.to], context);
