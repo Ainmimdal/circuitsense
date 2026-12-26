@@ -51,3 +51,20 @@ test('loose resistors cannot change mounting until they are plugged in', () => {
     project.components.push(loose);
     assert.equal(planResistorMounting(project, loose, new BreadboardSnapSolver(), { kind: 'upright' }), null);
 });
+
+test('a saved circuit with a loose resistor opens with its wires ending on the shorter legs', async () => {
+    const { normalizePersistedProject, resolveConnectionWorldPoint, componentPinRef } = await import('../src/physical/model.js');
+    const saved = JSON.parse(JSON.stringify({
+        schemaVersion: 4,
+        surfaces: [createHalfBreadboardSurface({ x: 30, y: 20 })],
+        components: [createComponentInstance({ id: 'r9', definitionId: 'resistor', footprintId: 'resistor-wokwi-original', x: 100, y: 10 })],
+        wires: [{ id: 'w1', from: componentPinRef('r9', '2'), to: { type: 'surface-hole', surfaceId: 'breadboard-1', holeId: 'A5' },
+            properties: {}, route: { mode: 'auto', waypoints: [] } }],
+        properties: {},
+    }));
+    const project = normalizePersistedProject(saved);
+    assert.ok(project.wires.some(wire => wire.id === 'w1'), 'the wire survives loading');
+    const one = resolveConnectionWorldPoint(project, componentPinRef('r9', '1'));
+    const two = resolveConnectionWorldPoint(project, componentPinRef('r9', '2'));
+    assert.ok(Math.abs(Math.hypot(two.x - one.x, two.y - one.y) - 4 * 2.54) < 1e-9, 'legs end four holes apart');
+});

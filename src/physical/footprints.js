@@ -158,13 +158,14 @@ const FOOTPRINTS = deepFreeze({
         anchorPinId: '1',
         validRotations: [0, 90, 180, 270],
         pins: [
-            { pinId: '1', x: 0, y: 1.495, mount: 'terminal' },
-            { pinId: '2', x: 15.5575, y: 1.495, mount: 'terminal' },
+            { pinId: '1', x: 0, y: 1.5, mount: 'terminal' },
+            { pinId: '2', x: 4 * BREADBOARD_PITCH_MM, y: 1.5, mount: 'terminal' },
         ],
-        routingBounds: { x: 0, y: 0, width: 15.645, height: 3 },
+        routingBounds: { x: 0, y: 0, width: 4 * BREADBOARD_PITCH_MM, height: 3 },
         artworkPlacement: { x: 0, y: 0, scale: 25.4 / 96, rotation: 0 },
+        // Kept as the id saved projects use; the artwork is Elera's own.
         visualVariant: 'wokwi-original',
-        leadSpan: 6,
+        leadSpan: 4,
     },
 });
 

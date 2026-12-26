@@ -35,7 +35,7 @@ test('keeps pitch configurable while defaulting to ten pixels', () => {
     assert.equal(DEFAULT_BREADBOARD_PITCH, 10);
     assert.equal(getUniformRenderScale('led'), 1);
     assert.equal(getUniformRenderScale('led', 9.6), 0.96);
-    assert.equal(getUniformRenderScale('resistor'), 60 / 58.8);
+    assert.ok(Math.abs(getUniformRenderScale('resistor') - 40 / (4 * 2.54 * 96 / 25.4)) < 1e-12);
     assert.ok(Math.abs(getUniformRenderScale('arduino-nano') - 10 / 9.6) < 1e-12);
 });
 
