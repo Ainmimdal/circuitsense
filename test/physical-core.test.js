@@ -187,8 +187,9 @@ test('resistor package variants keep a compact body while supporting variable sp
     const compact = variants.find(item => item.id === 'axial-4');
     assert.equal(original.id, 'resistor-wokwi-original');
     assert.equal(original.placementMode, 'free');
-    assert.equal(original.leadSpan - compact.leadSpan, 2,
-        'five-hole compact placement removes one pitch interval from each side of the seven-hole original');
+    assert.equal(original.leadSpan, compact.leadSpan,
+        'a loose resistor has the same four-pitch legs as one lying flat on the breadboard');
+    assert.equal(original.pins[1].x - original.pins[0].x, 4 * BREADBOARD_PITCH_MM);
     assert.equal(compact.visualVariant, 'compact');
     const widths = variants.filter(item => item.visualVariant === 'compact').map(item => item.routingBounds.width);
     assert.equal(new Set(widths.map(value => value.toFixed(3))).size, 1, 'lead span must not scale the resistor body');

@@ -275,10 +275,12 @@ export const componentGeometry = deepFreeze({
     resistor: {
         tag: 'wokwi-resistor',
         native: {
-            size: { width: cssMm(15.645), height: cssMm(3) },
-            pins: { '1': { x: 0, y: 5.65 }, '2': { x: 58.8, y: 5.65 } },
+            // Elera's own artwork: a loose resistor has the same four-pitch
+            // legs as one lying flat on the breadboard.
+            size: { width: cssMm(4 * 2.54), height: cssMm(3) },
+            pins: { '1': { x: 0, y: cssMm(1.5) }, '2': { x: cssMm(4 * 2.54), y: cssMm(1.5) } },
         },
-        calibration: { from: '1', to: '2', gridDelta: { col: 6, row: 0 } },
+        calibration: { from: '1', to: '2', gridDelta: { col: 4, row: 0 } },
         footprints: [
             ...[3, 4, 5, 6, 7, 8].map(span => ({
                 id: `axial-${span}`, anchorPin: '1', rotations: [0, 180], preferred: span === 4,

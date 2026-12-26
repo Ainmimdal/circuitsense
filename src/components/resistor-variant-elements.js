@@ -10,13 +10,7 @@ const BREADBOARD_PITCH_MM = 2.54;
 const CSS_PX_PER_MM = 96 / 25.4;
 // Five occupied hole positions means four 2.54 mm pitch intervals.
 const COMPACT_DEFAULT_SPAN_MM = 4 * BREADBOARD_PITCH_MM;
-// Off the breadboard the resistor keeps the original six-pitch Wokwi pin
-// positions (its free footprint), so only its legs are longer.
-const LOOSE_LEAD_SPAN_MM = 15.5575;
-const LOOSE_VIEW_WIDTH_MM = 15.645;
 const BODY_LENGTH_MM = 2 * BREADBOARD_PITCH_MM;
-const LOOSE_BODY_SCALE = 1.15;
-const LOOSE_BODY_LENGTH_MM = (LOOSE_LEAD_SPAN_MM - 5.4) / LOOSE_BODY_SCALE;
 
 function resistorBands(value) {
     const resistance = Math.max(0, Number.parseFloat(value) || 0);
@@ -113,8 +107,6 @@ class CompactResistorElement extends ResistorVariantElement {
     static properties = {
         ...ResistorVariantElement.properties,
         viewWidthMm: { type: Number, attribute: 'view-width-mm' },
-        bodyScale: { type: Number, attribute: 'body-scale' },
-        bodyLengthMm: { type: Number, attribute: 'body-length-mm' },
     };
 
     /** Lead ends in CSS pixels, the same contract as a Wokwi element's pinInfo. */
@@ -129,14 +121,13 @@ class CompactResistorElement extends ResistorVariantElement {
     render() {
         const span = Math.max(3 * BREADBOARD_PITCH_MM, Number(this.leadSpanMm) || COMPACT_DEFAULT_SPAN_MM);
         const width = Math.max(span, Number(this.viewWidthMm) || 0);
-        const scale = Number(this.bodyScale) || 1;
-        const length = Number(this.bodyLengthMm) || BODY_LENGTH_MM;
-        const drawnLength = length * scale;
+        const length = BODY_LENGTH_MM;
+        const drawnLength = length;
         const bodyLeft = (span - drawnLength) / 2;
         return html`
             <svg viewBox=${`0 0 ${width} 3`} role="img" aria-label=${`Resistor, ${ohmsLabel(this.value)}`}>
                 ${lead(`M0 1.5H${bodyLeft + .3}M${bodyLeft + drawnLength - .3} 1.5H${span}`)}
-                <g transform=${`translate(${bodyLeft} 1.5) scale(${scale})`}>
+                <g transform=${`translate(${bodyLeft} 1.5)`}>
                     ${resistorBody(this._bodyId, resistorBands(this.value), length)}
                 </g>
             </svg>`;
@@ -171,19 +162,13 @@ export const RESISTOR_PACKAGE_VISUALS = Object.freeze({
         sourceSize: Object.freeze({ width: 12, height: 18 }),
         nativePins: Object.freeze({ '1': Object.freeze({ x: 3, y: 17 }), '2': Object.freeze({ x: 9, y: 17 }) }),
     }),
-    // Off the breadboard: the same body, legs straight out. Sized in CSS
-    // pixels like the Wokwi artwork it replaces, so the free footprint and
-    // its pin calibration stay exactly as they were.
+    // Off the breadboard: the same body and the same four-pitch legs as a
+    // resistor lying flat on the board, so it looks identical either way.
+    // Sized in CSS pixels, like the free footprint's artwork placement.
     'wokwi-original': Object.freeze({
         tag: 'elera-compact-resistor',
-        leadSpanMm: LOOSE_LEAD_SPAN_MM,
-        viewWidthMm: LOOSE_VIEW_WIDTH_MM,
-        // A loose resistor keeps its six-pitch pins (saved circuits, wires and
-        // Auto Layout depend on them), so it gets a longer, slightly fuller
-        // body instead: about 2.7 mm of leg shows each side, like a plugged-in one.
-        bodyScale: LOOSE_BODY_SCALE,
-        bodyLengthMm: LOOSE_BODY_LENGTH_MM,
-        sourceSize: Object.freeze({ width: LOOSE_VIEW_WIDTH_MM * CSS_PX_PER_MM, height: 3 * CSS_PX_PER_MM }),
+        leadSpanMm: COMPACT_DEFAULT_SPAN_MM,
+        sourceSize: Object.freeze({ width: COMPACT_DEFAULT_SPAN_MM * CSS_PX_PER_MM, height: 3 * CSS_PX_PER_MM }),
     }),
 });
 

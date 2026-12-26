@@ -156,7 +156,7 @@ export const componentLibrary = {
         isPassive: true,
         simulation: { kind: 'resistor', pins: ['1', '2'] },
         connectorType: 'male',
-        breadboard: { mountable: true, required: false, footprint: { pinSpan: 6 } },
+        breadboard: { mountable: true, required: false, footprint: { pinSpan: 4 } },
     },
 
     'pushbutton': {
