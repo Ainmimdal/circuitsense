@@ -1,5 +1,7 @@
 import { LitElement, html, css } from 'lit';
-import { componentLibrary } from '../component-library.js';
+import { componentLibrary, setCustomComponentRemoved } from '../component-library.js';
+import { physicalCircuitStore } from '../physical/circuit-store.js';
+import { confirmDialog, showToast } from './app-dialogs.js';
 import {
   PART_LIBRARY_FILTERS,
   componentLibraryMetadata,
@@ -327,6 +329,44 @@ class ComponentSidebar extends LitElement {
       text-align: center;
     }
 
+    /* Only parts the student made have this. It shows on hover or focus, and always on touch screens. */
+    .delete-part {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      z-index: 3;
+      display: grid;
+      place-items: center;
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      color: var(--text);
+      background: color-mix(in srgb, var(--panel) 88%, transparent);
+      border: 1px solid var(--panel-border);
+      border-radius: 3px;
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity .1s ease;
+    }
+
+    .delete-part svg { width: 13px; height: 13px; }
+
+    .component-card:hover .delete-part,
+    .component-card:focus-within .delete-part,
+    .delete-part:focus-visible { opacity: 1; }
+
+    .delete-part:hover,
+    .delete-part:focus-visible {
+      color: #fff;
+      background: var(--accent-ics);
+      border-color: var(--accent-ics);
+      outline: none;
+    }
+
+    @media (hover: none) {
+      .delete-part { opacity: 1; }
+    }
+
     .source-badge {
       position: absolute;
       top: 5px;
@@ -399,7 +439,8 @@ class ComponentSidebar extends LitElement {
   render() {
     const catalog = Object.values(componentLibrary)
       .map(component => ({ component, category: DISPLAY_CATEGORIES.find(item => item.id === displayCategory(component)) }))
-      .filter(item => item.category);
+      // A part deleted from My parts keeps its drawing (old projects still open) but leaves the list.
+      .filter(item => item.category && !item.component.removedFromLibrary);
     const visible = catalog.filter(({ component, category }) =>
       componentMatchesLibraryFilter(component, this._partFilter) &&
       componentMatchesLibrarySearch(component, this._searchQuery, category));
@@ -491,6 +532,12 @@ class ComponentSidebar extends LitElement {
         @click=${() => this._onPhysicalQuickAdd(component.id)}
         @keydown=${event => event.key === 'Enter' && this._onPhysicalQuickAdd(component.id)}>
         ${sourceBadge ? html`<span class="source-badge">${sourceBadge}</span>` : ''}
+        ${metadata.source === 'custom' ? html`
+          <button class="delete-part" type="button" title="Delete ${component.name} from My parts"
+            aria-label="Delete ${component.name} from My parts"
+            @click=${event => this._onDeletePart(event, component)}
+            @keydown=${event => event.stopPropagation()}>${faIcon('trash')}</button>
+        ` : ''}
         <div class="component-preview">
           <elera-part-preview .componentId=${component.id}></elera-part-preview>
         </div>
@@ -498,6 +545,24 @@ class ComponentSidebar extends LitElement {
         <div class="component-meta">${detail}</div>
       </div>
     `;
+  }
+
+  async _onDeletePart(event, component) {
+    event.stopPropagation();
+    // Deleting a part that is on the canvas would leave the circuit with a part nobody can add again.
+    if ((physicalCircuitStore.project?.components || []).some(item => item.definitionId === component.id)) {
+      showToast(`${component.name} is in your circuit. Delete it from the canvas first, then delete it here.`, 'warning');
+      return;
+    }
+    const confirmed = await confirmDialog({
+      title: 'Delete this part?',
+      message: `${component.name} will leave My parts. Saved projects that use it still open, and opening one brings the part back.`,
+      confirmLabel: 'Delete part',
+      danger: true,
+    });
+    if (!confirmed) return;
+    setCustomComponentRemoved(component.id, true);
+    showToast(`${component.name} was deleted from My parts.`, 'success');
   }
 
   _openBuilder() {

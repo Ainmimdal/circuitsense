@@ -5,7 +5,7 @@
 // the device is kept as the student last edited it, unless the project's copy
 // has a higher revision number (a redrawn example part).
 
-import { componentLibrary, registerCustomComponent } from '../component-library.js';
+import { componentLibrary, registerCustomComponent, setCustomComponentRemoved } from '../component-library.js';
 
 /** Definitions of the custom parts a project uses. */
 export function customPartsUsedBy(project) {
@@ -36,6 +36,13 @@ export function installProjectParts(project) {
         // A full browser storage still opens the circuit; the part is then kept for this visit only.
         const saved = registerCustomComponent(definition) || registerCustomComponent(definition, { persist: false });
         if (saved) added++;
+    }
+    // A part the student deleted from My parts comes back when they open a circuit that uses it.
+    for (const component of project?.components || []) {
+        if (componentLibrary[component?.definitionId]?.removedFromLibrary) {
+            setCustomComponentRemoved(component.definitionId, false);
+            added++;
+        }
     }
     return added;
 }
