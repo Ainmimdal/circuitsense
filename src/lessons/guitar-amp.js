@@ -18,45 +18,72 @@ const OUTPUT = '#22c55e';
 
 const svgUrl = svg => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.replace(/\s*\n\s*/g, ' ').trim())}`;
 
-const JACK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="110" viewBox="0 0 160 110">
-<rect x="4" y="22" width="104" height="54" rx="6" fill="#27272a" stroke="#52525b" stroke-width="2"/>
-<rect x="108" y="32" width="30" height="34" rx="3" fill="#a1a1aa" stroke="#71717a" stroke-width="2"/>
-<rect x="138" y="40" width="18" height="18" rx="2" fill="#d4d4d8" stroke="#71717a" stroke-width="2"/>
-<circle cx="147" cy="49" r="4.5" fill="#18181b"/>
-<text x="56" y="47" fill="#f4f4f5" font-family="Arial, sans-serif" font-size="15" font-weight="700" text-anchor="middle">GUITAR IN</text>
-<text x="56" y="66" fill="#a1a1aa" font-family="Arial, sans-serif" font-size="11" text-anchor="middle">6.35 mm jack</text>
-<rect x="31" y="76" width="8" height="30" fill="#d4d4d8"/>
-<rect x="73" y="76" width="8" height="30" fill="#d4d4d8"/>
-<text x="35" y="16" fill="#e4e4e7" font-family="Arial, sans-serif" font-size="12" text-anchor="middle">TIP</text>
-<text x="77" y="16" fill="#e4e4e7" font-family="Arial, sans-serif" font-size="12" text-anchor="middle">SLEEVE</text>
+// Drawn in the same plain, lit style as Elera's own parts
+// (src/components/basic-part-elements.js): real materials, soft highlights,
+// no badges or big captions.
+const JACK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="150" height="100" viewBox="0 0 150 100">
+<defs>
+<linearGradient id="m" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef0f2"/><stop offset=".45" stop-color="#a9aeb5"/><stop offset="1" stop-color="#6b7178"/></linearGradient>
+<linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3a3c"/><stop offset="1" stop-color="#151516"/></linearGradient>
+<linearGradient id="br" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b8892e"/><stop offset=".5" stop-color="#f0cf7a"/><stop offset="1" stop-color="#a9791f"/></linearGradient>
+</defs>
+<rect x="6" y="33" width="44" height="26" rx="2" fill="url(#m)"/>
+<g stroke="#5f656c" stroke-width="1.1" opacity=".55">
+<path d="M12 33v26M17 33v26M22 33v26M27 33v26M32 33v26M37 33v26M42 33v26"/></g>
+<ellipse cx="6" cy="46" rx="3" ry="13" fill="#8a9098"/><ellipse cx="6" cy="46" rx="1.6" ry="6.5" fill="#1b1b1c"/>
+<path d="M50 24h12v44H50z" fill="url(#m)" stroke="#6b7178" stroke-width=".8"/>
+<path d="M50 35h12M50 57h12" stroke="#6b7178" stroke-width=".8"/>
+<rect x="62" y="28" width="66" height="36" rx="3" fill="url(#b)" stroke="#55555a" stroke-width="1"/>
+<rect x="64" y="30" width="62" height="5" rx="2.5" fill="#fff" opacity=".12"/>
+<path d="M78 64h8v24a4 4 0 0 1-8 0z" fill="url(#br)"/><circle cx="82" cy="80" r="2.2" fill="#1b1b1c"/>
+<path d="M108 64h8v24a4 4 0 0 1-8 0z" fill="url(#m)"/><circle cx="112" cy="80" r="2.2" fill="#1b1b1c"/>
+<text x="82" y="50" fill="#9ca3af" font-family="Arial, sans-serif" font-size="9" font-weight="700" text-anchor="middle">T</text>
+<text x="112" y="50" fill="#9ca3af" font-family="Arial, sans-serif" font-size="9" font-weight="700" text-anchor="middle">S</text>
 </svg>`;
 
-const SPEAKER_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="150" height="170" viewBox="0 0 150 170">
-<circle cx="75" cy="72" r="68" fill="#3f3f46" stroke="#71717a" stroke-width="3"/>
-<circle cx="75" cy="72" r="54" fill="#18181b"/>
-<circle cx="75" cy="72" r="40" fill="#27272a" stroke="#3f3f46" stroke-width="2"/>
-<circle cx="75" cy="72" r="18" fill="#52525b"/>
-<circle cx="13" cy="72" r="3" fill="#a1a1aa"/><circle cx="137" cy="72" r="3" fill="#a1a1aa"/>
-<circle cx="75" cy="10" r="3" fill="#a1a1aa"/><circle cx="75" cy="134" r="3" fill="#a1a1aa"/>
-<text x="75" y="76" fill="#e4e4e7" font-family="Arial, sans-serif" font-size="11" text-anchor="middle">8 Ω</text>
-<rect x="49" y="138" width="8" height="28" fill="#dc2626"/>
-<rect x="93" y="138" width="8" height="28" fill="#27272a" stroke="#a1a1aa"/>
-<text x="38" y="158" fill="#fca5a5" font-family="Arial, sans-serif" font-size="15" font-weight="700" text-anchor="middle">+</text>
-<text x="113" y="158" fill="#e4e4e7" font-family="Arial, sans-serif" font-size="15" font-weight="700" text-anchor="middle">−</text>
+const SPEAKER_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="140" height="160" viewBox="0 0 140 160">
+<defs>
+<radialGradient id="c" cx=".42" cy=".38" r=".75"><stop offset="0" stop-color="#4a4a4d"/><stop offset=".6" stop-color="#232325"/><stop offset="1" stop-color="#121213"/></radialGradient>
+<radialGradient id="d" cx=".38" cy=".34" r=".8"><stop offset="0" stop-color="#5c5c60"/><stop offset="1" stop-color="#1d1d1f"/></radialGradient>
+<linearGradient id="f" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d9dce0"/><stop offset=".5" stop-color="#9aa0a7"/><stop offset="1" stop-color="#70767d"/></linearGradient>
+</defs>
+<path d="M18 4h104a14 14 0 0 1 14 14v96a14 14 0 0 1-14 14H18A14 14 0 0 1 4 114V18A14 14 0 0 1 18 4z" fill="url(#f)" stroke="#646a71" stroke-width="1"/>
+<circle cx="16" cy="16" r="4" fill="#2a2a2c"/><circle cx="124" cy="16" r="4" fill="#2a2a2c"/>
+<circle cx="16" cy="116" r="4" fill="#2a2a2c"/><circle cx="124" cy="116" r="4" fill="#2a2a2c"/>
+<circle cx="70" cy="66" r="59" fill="#2b2b2d"/>
+<circle cx="70" cy="66" r="56" fill="#1a1a1b" stroke="#3a3a3d" stroke-width="3"/>
+<circle cx="70" cy="66" r="50" fill="url(#c)"/>
+<circle cx="70" cy="66" r="40" fill="none" stroke="#000" stroke-opacity=".35" stroke-width="1"/>
+<circle cx="70" cy="66" r="30" fill="none" stroke="#fff" stroke-opacity=".06" stroke-width="1"/>
+<circle cx="70" cy="66" r="17" fill="url(#d)"/>
+<ellipse cx="64" cy="59" rx="7" ry="4.5" fill="#fff" opacity=".12"/>
+<rect x="44" y="126" width="52" height="12" rx="2" fill="#e8dcc0" stroke="#8d7b55" stroke-width=".8"/>
+<path d="M54 138v18" stroke="#a8a8a8" stroke-width="3" stroke-linecap="round"/>
+<path d="M86 138v18" stroke="#a8a8a8" stroke-width="3" stroke-linecap="round"/>
+<text x="54" y="135.5" fill="#c0392b" font-family="Arial, sans-serif" font-size="9" font-weight="700" text-anchor="middle">+</text>
+<text x="86" y="135.5" fill="#4a3b1c" font-family="Arial, sans-serif" font-size="9" font-weight="700" text-anchor="middle">−</text>
 </svg>`;
 
-const BATTERY_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="110" height="190" viewBox="0 0 110 190">
-<rect x="22" y="22" width="24" height="16" rx="3" fill="#d4d4d8" stroke="#71717a" stroke-width="2"/>
-<polygon points="70,22 88,22 92,30 88,38 70,38 66,30" fill="#d4d4d8" stroke="#71717a" stroke-width="2"/>
-<rect x="6" y="38" width="98" height="148" rx="8" fill="#1f2937" stroke="#4b5563" stroke-width="2"/>
-<rect x="6" y="38" width="98" height="46" rx="8" fill="#f59e0b"/>
-<rect x="6" y="70" width="98" height="14" fill="#f59e0b"/>
-<text x="55" y="70" fill="#1f2937" font-family="Arial, sans-serif" font-size="28" font-weight="800" text-anchor="middle">9V</text>
-<text x="55" y="120" fill="#f9fafb" font-family="Arial, sans-serif" font-size="13" text-anchor="middle">BATTERY</text>
-<rect x="30" y="2" width="8" height="22" fill="#dc2626"/>
-<rect x="75" y="2" width="8" height="22" fill="#111827" stroke="#9ca3af"/>
-<text x="18" y="16" fill="#fca5a5" font-family="Arial, sans-serif" font-size="15" font-weight="700" text-anchor="middle">+</text>
-<text x="96" y="16" fill="#e5e7eb" font-family="Arial, sans-serif" font-size="15" font-weight="700" text-anchor="middle">−</text>
+const BATTERY_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="200" viewBox="0 0 100 200">
+<defs>
+<linearGradient id="k" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#1c1c1e"/><stop offset=".22" stop-color="#3b3b3f"/><stop offset=".5" stop-color="#232326"/><stop offset="1" stop-color="#111113"/></linearGradient>
+<linearGradient id="g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8a6a22"/><stop offset=".25" stop-color="#d8b45a"/><stop offset=".55" stop-color="#a5822f"/><stop offset="1" stop-color="#6e531a"/></linearGradient>
+<linearGradient id="s" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8d939a"/><stop offset=".3" stop-color="#e6e8eb"/><stop offset="1" stop-color="#7b8188"/></linearGradient>
+</defs>
+<path d="M38 4v22c0 8-6 10-6 18v6" fill="none" stroke="#c62828" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M62 4v22c0 8 6 10 6 18v6" fill="none" stroke="#6b6b70" stroke-width="4.8" stroke-linecap="round"/>
+<path d="M62 4v22c0 8 6 10 6 18v6" fill="none" stroke="#1f1f21" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M38 2v5M62 2v5" stroke="#c9ccd0" stroke-width="3.2" stroke-linecap="round"/>
+<rect x="16" y="46" width="68" height="17" rx="3" fill="#2a2a2d" stroke="#6b6b70" stroke-width="1"/>
+<circle cx="32" cy="54.5" r="3" fill="#4b4b50"/><circle cx="68" cy="54.5" r="3" fill="#4b4b50"/>
+<rect x="18" y="48" width="64" height="3" rx="1.5" fill="#fff" opacity=".12"/>
+<rect x="8" y="62" width="84" height="12" rx="2" fill="url(#s)"/>
+<rect x="8" y="74" width="84" height="122" rx="4" fill="url(#k)"/>
+<rect x="8" y="150" width="84" height="46" rx="4" fill="url(#g)"/>
+<rect x="8" y="150" width="84" height="6" fill="url(#g)"/>
+<rect x="12" y="76" width="7" height="118" rx="3" fill="#fff" opacity=".08"/>
+<text x="50" y="118" fill="#e5e7eb" font-family="Arial, sans-serif" font-size="20" font-weight="700" text-anchor="middle">9V</text>
+<text x="50" y="134" fill="#9ca3af" font-family="Arial, sans-serif" font-size="7.5" letter-spacing=".5" text-anchor="middle">ALKALINE</text>
 </svg>`;
 
 const LM386_PINS = [
@@ -84,12 +111,12 @@ export const GUITAR_AMP_PARTS = Object.freeze({
         description: 'Mono 1/4 inch input socket for a guitar cable. TIP carries the guitar signal, SLEEVE is ground.',
         keywords: ['guitar', 'jack', 'socket', 'audio input', '1/4 inch', 'ts'],
         imageUrl: svgUrl(JACK_SVG),
-        size: { width: 160, height: 110 },
-        physicalSizeMm: { width: 28, height: 19 },
+        size: { width: 150, height: 100 },
+        physicalSizeMm: { width: 30, height: 20 },
         isPassive: true,
         customPins: [
-            { name: 'TIP', type: PIN.SIGNAL, x: 35, y: 106 },
-            { name: 'SLEEVE', type: PIN.SIGNAL, x: 77, y: 106 },
+            { name: 'TIP', type: PIN.SIGNAL, x: 82, y: 91 },
+            { name: 'SLEEVE', type: PIN.SIGNAL, x: 112, y: 91 },
         ],
     },
     speaker: {
@@ -98,12 +125,12 @@ export const GUITAR_AMP_PARTS = Object.freeze({
         description: '8 Ω, 0.5 W speaker. The output capacitor feeds +, and − goes to ground.',
         keywords: ['speaker', 'loudspeaker', '8 ohm', 'audio output', 'sound'],
         imageUrl: svgUrl(SPEAKER_SVG),
-        size: { width: 150, height: 170 },
-        physicalSizeMm: { width: 36, height: 41 },
+        size: { width: 140, height: 160 },
+        physicalSizeMm: { width: 34, height: 39 },
         isPassive: true,
         customPins: [
-            { name: '+', type: PIN.SIGNAL, x: 53, y: 166 },
-            { name: '-', type: PIN.SIGNAL, x: 97, y: 166 },
+            { name: '+', type: PIN.SIGNAL, x: 54, y: 156 },
+            { name: '-', type: PIN.SIGNAL, x: 86, y: 156 },
         ],
     },
     battery: {
@@ -112,12 +139,12 @@ export const GUITAR_AMP_PARTS = Object.freeze({
         description: '9 V battery with a snap clip. It powers the circuit by itself, so no Arduino is needed.',
         keywords: ['battery', '9v', 'power', 'pp3', 'supply'],
         imageUrl: svgUrl(BATTERY_SVG),
-        size: { width: 110, height: 190 },
-        physicalSizeMm: { width: 24, height: 41 },
+        size: { width: 100, height: 200 },
+        physicalSizeMm: { width: 22, height: 44 },
         powerSource: { voltage: 9 },
         customPins: [
-            { name: '+', type: PIN.VCC, x: 34, y: 3 },
-            { name: '-', type: PIN.GND, x: 79, y: 3 },
+            { name: '+', type: PIN.VCC, x: 38, y: 3 },
+            { name: '-', type: PIN.GND, x: 62, y: 3 },
         ],
     },
 });
@@ -157,7 +184,7 @@ export function buildGuitarAmpProject() {
             mounted('c-gain', 'capacitor-electrolytic', 'electrolytic-capacitor-2.54', 0, { '+': 'A18', '-': 'A19' }, { value: '10µF' }),
             mounted('c-bypass', 'capacitor-electrolytic', 'electrolytic-capacitor-2.54', 0, { '+': 'A21', '-': 'A22' }, { value: '10µF' }),
             mounted('c-supply', 'capacitor-electrolytic', 'electrolytic-capacitor-2.54', 0, { '+': 'F25', '-': 'F26' }, { value: '100µF' }),
-            free('jack', jack.id, 6, 100),
+            free('jack', jack.id, 10, 92),
             free('speaker', speaker.id, 132, 34),
             free('battery', battery.id, 104, 100),
         ],
