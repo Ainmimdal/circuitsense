@@ -1659,6 +1659,8 @@ class CircuitCanvas extends LitElement {
             artwork = document.createElement(packageVisual.tag);
             if (packageVisual.leadSpanMm) artwork.leadSpanMm = packageVisual.leadSpanMm;
             if (packageVisual.viewWidthMm) artwork.viewWidthMm = packageVisual.viewWidthMm;
+            if (packageVisual.bodyScale) artwork.bodyScale = packageVisual.bodyScale;
+            if (packageVisual.bodyLengthMm) artwork.bodyLengthMm = packageVisual.bodyLengthMm;
             applyVisualProperties(artwork, definition, component.properties);
         } else {
             artwork = createPartVisualElement(definition, { instanceProperties: component.properties }) || document.createElement('div');

@@ -15,6 +15,8 @@ const COMPACT_DEFAULT_SPAN_MM = 4 * BREADBOARD_PITCH_MM;
 const LOOSE_LEAD_SPAN_MM = 15.5575;
 const LOOSE_VIEW_WIDTH_MM = 15.645;
 const BODY_LENGTH_MM = 2 * BREADBOARD_PITCH_MM;
+const LOOSE_BODY_SCALE = 1.15;
+const LOOSE_BODY_LENGTH_MM = (LOOSE_LEAD_SPAN_MM - 5.4) / LOOSE_BODY_SCALE;
 
 function resistorBands(value) {
     const resistance = Math.max(0, Number.parseFloat(value) || 0);
@@ -39,12 +41,28 @@ function ohmsLabel(value) {
  * Band one sits on the left cap, two and three in the waist, and the gold
  * tolerance band on the right cap after a gap, so the reading direction shows.
  */
-const BODY_PATH = 'M0 0C0-.88.32-1.3.88-1.3c.44 0 .64.16.82.28h1.68c.18-.12.38-.28.82-.28.56 0 .88.42.88 1.3S4.76 1.3 4.2 1.3c-.44 0-.64-.16-.82-.28H1.7c-.18.12-.38.28-.82.28C.32 1.3 0 .88 0 0Z';
-const BAND_SLOTS = Object.freeze([
-    { x: .72, width: .42 }, { x: 1.86, width: .4 }, { x: 2.46, width: .4 }, { x: 3.96, width: .4 },
-]);
+const CAP_LENGTH_MM = 1.7;
 
-function resistorBody(id, bands) {
+/** The outline for a body `length` long: the caps stay the same, the waist stretches. */
+function bodyPath(length) {
+    const waist = length - 2 * CAP_LENGTH_MM;
+    return `M0 0C0-.88.32-1.3.88-1.3c.44 0 .64.16.82.28h${waist}c.18-.12.38-.28.82-.28.56 0 .88.42.88 1.3` +
+        `S${length - .32} 1.3 ${length - .88} 1.3c-.44 0-.64-.16-.82-.28H1.7c-.18.12-.38.28-.82.28C.32 1.3 0 .88 0 0Z`;
+}
+
+function bandSlots(length) {
+    const waist = length - 2 * CAP_LENGTH_MM;
+    const short = waist <= 1.7;
+    return [
+        { x: .72, width: .42 },
+        { x: short ? 1.86 : CAP_LENGTH_MM + waist * .2, width: .4 },
+        { x: short ? 2.46 : CAP_LENGTH_MM + waist * .45, width: .4 },
+        { x: length - 1.12, width: .4 },
+    ];
+}
+
+function resistorBody(id, bands, length = BODY_LENGTH_MM) {
+    const path = bodyPath(length);
     return svg`
         <defs>
             <linearGradient id=${`${id}-shade`} x1="0" y1="0" x2="0" y2="1">
@@ -53,15 +71,15 @@ function resistorBody(id, bands) {
                 <stop offset=".55" stop-color="#000" stop-opacity="0" />
                 <stop offset="1" stop-color="#3a2410" stop-opacity=".38" />
             </linearGradient>
-            <clipPath id=${`${id}-clip`}><path d=${BODY_PATH} /></clipPath>
+            <clipPath id=${`${id}-clip`}><path d=${path} /></clipPath>
         </defs>
-        <path d=${BODY_PATH} fill="#e3c9a2" />
+        <path d=${path} fill="#e3c9a2" />
         <g clip-path=${`url(#${id}-clip)`}>
-            ${BAND_SLOTS.map((slot, index) => svg`
+            ${bandSlots(length).map((slot, index) => svg`
                 <rect x=${slot.x} y="-1.4" width=${slot.width} height="2.8" fill=${bands[index]} />`)}
-            <rect x="-.1" y="-1.4" width="5.3" height="2.8" fill=${`url(#${id}-shade)`} />
+            <rect x="-.1" y="-1.4" width=${length + .2} height="2.8" fill=${`url(#${id}-shade)`} />
         </g>
-        <path d=${BODY_PATH} fill="none" stroke="#8d6a45" stroke-width=".09" stroke-linejoin="round" />`;
+        <path d=${path} fill="none" stroke="#8d6a45" stroke-width=".09" stroke-linejoin="round" />`;
 }
 
 function lead(d) {
@@ -95,6 +113,8 @@ class CompactResistorElement extends ResistorVariantElement {
     static properties = {
         ...ResistorVariantElement.properties,
         viewWidthMm: { type: Number, attribute: 'view-width-mm' },
+        bodyScale: { type: Number, attribute: 'body-scale' },
+        bodyLengthMm: { type: Number, attribute: 'body-length-mm' },
     };
 
     /** Lead ends in CSS pixels, the same contract as a Wokwi element's pinInfo. */
@@ -109,11 +129,16 @@ class CompactResistorElement extends ResistorVariantElement {
     render() {
         const span = Math.max(3 * BREADBOARD_PITCH_MM, Number(this.leadSpanMm) || COMPACT_DEFAULT_SPAN_MM);
         const width = Math.max(span, Number(this.viewWidthMm) || 0);
-        const bodyLeft = (span - BODY_LENGTH_MM) / 2;
+        const scale = Number(this.bodyScale) || 1;
+        const length = Number(this.bodyLengthMm) || BODY_LENGTH_MM;
+        const drawnLength = length * scale;
+        const bodyLeft = (span - drawnLength) / 2;
         return html`
             <svg viewBox=${`0 0 ${width} 3`} role="img" aria-label=${`Resistor, ${ohmsLabel(this.value)}`}>
-                ${lead(`M0 1.5H${bodyLeft + .3}M${bodyLeft + BODY_LENGTH_MM - .3} 1.5H${span}`)}
-                <g transform=${`translate(${bodyLeft} 1.5)`}>${resistorBody(this._bodyId, resistorBands(this.value))}</g>
+                ${lead(`M0 1.5H${bodyLeft + .3}M${bodyLeft + drawnLength - .3} 1.5H${span}`)}
+                <g transform=${`translate(${bodyLeft} 1.5) scale(${scale})`}>
+                    ${resistorBody(this._bodyId, resistorBands(this.value), length)}
+                </g>
             </svg>`;
     }
 }
@@ -153,6 +178,11 @@ export const RESISTOR_PACKAGE_VISUALS = Object.freeze({
         tag: 'elera-compact-resistor',
         leadSpanMm: LOOSE_LEAD_SPAN_MM,
         viewWidthMm: LOOSE_VIEW_WIDTH_MM,
+        // A loose resistor keeps its six-pitch pins (saved circuits, wires and
+        // Auto Layout depend on them), so it gets a longer, slightly fuller
+        // body instead: about 2.7 mm of leg shows each side, like a plugged-in one.
+        bodyScale: LOOSE_BODY_SCALE,
+        bodyLengthMm: LOOSE_BODY_LENGTH_MM,
         sourceSize: Object.freeze({ width: LOOSE_VIEW_WIDTH_MM * CSS_PX_PER_MM, height: 3 * CSS_PX_PER_MM }),
     }),
 });
