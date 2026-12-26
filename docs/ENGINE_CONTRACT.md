@@ -1,8 +1,8 @@
 # Elera Automation Engine Contract
 
 Status: normative design contract  
-Contract version: 1.4
-Last reconciled with the implementation: 2026-12-22
+Contract version: 1.5
+Last reconciled with the implementation: 2026-12-27
 
 This document defines the rules and ownership boundaries for Auto Wire, Auto Layout, Clean and Validation. It supersedes descriptive comments inside individual engine files when those comments conflict with this contract.
 
@@ -184,6 +184,7 @@ Routing order is signal, I2C, power, then ground. This lets visually important s
 - **VAL-05 — Breadboard checks.** Detect missing/useful board guidance, insufficient capacity, unknown holes, occupied holes, placement overlap, incompatible or illegal footprints, disconnected mounted contacts and power-to-ground shorts.
 - **VAL-06 — Bus awareness.** Shared protocols and supply domains may legally have multiple endpoints. Duplicate-pin validation distinguishes a bus from accidentally assigning unrelated point-to-point signals to one Arduino pin. Devices on one I2C bus must have distinct addresses.
 - **VAL-07 — Postcondition gate.** A newly planned physical result cannot be committed with a new error-level short, overlap, illegal footprint, invalid hole or disconnected required endpoint.
+- **VAL-09 — Planned wires.** `incomplete-net` names the part pins that are no longer joined to their planned controller pin (or to the first planned pin when the net has no controller pin), with the part as `instanceId`. The same pin is not also reported as `floating-pin`, `missing-vcc` or `missing-gnd`.
 - **VAL-08 — Exact controller-pin compatibility.** An exact-pin mutation derives the ordinary endpoint's required role from component metadata, checks the selected controller pin's capabilities/constraints, rejects hard incompatibilities transactionally, and returns non-fatal pin concerns as warnings.
 
 The physical validator's finding IDs are suffixed with the affected item where relevant (for example `pin-mismatch:<component>:<pin>`):
@@ -204,6 +205,8 @@ Finding IDs in the removed legacy `validation-engine.js`, kept for reference:
 - **INT-03 — Atomic mounted edit.** Before dragging or rotating a mounted part, snapshot instances, logical wires and the physical plan. Rebuild with all mounts constrained. On failure, restore the entire snapshot.
 - **INT-04 — Board movement.** Moving a breadboard carries its mounted parts and physical conductor geometry as one scene operation.
 - **INT-05 — Snap result.** A successful manual drop aligns the complete rigid footprint, not merely the closest visible pin.
+- **INT-06 — Deleting a part keeps other parts joined.** Deleting parts removes their own wires and the jumpers that only served them. A wire Auto Wire made for a shared net (5V, GND) stays while the pins left on that net still need it, and its `logicalTerminals` drop the deleted pins.
+- **INT-07 — The plan follows hand rewiring.** When the user rewires a part pin from its planned controller pin to another pin of the same controller, `netlistIntent` takes the new pin, so the old pin is not reported as missing. Electrical validation still judges whether the new pin suits the part.
 
 ## Recovery and feedback matrix
 
@@ -268,7 +271,10 @@ The rows between the markers are parsed by `test/engine-contract.test.js`. Rule 
 | `VAL-05` | Breadboard legality produces validation findings | `src/physical/validation.js` | `test/physical-core.test.js`, `test/physical-electrical-validation.test.js` |
 | `VAL-06` | Shared I2C buses and pull resistors are not duplicate pin use; clashing I2C addresses are | `src/physical/electrical-validation.js` | `test/physical-electrical-validation.test.js` |
 | `VAL-08` | Exact controller-pin mutations enforce metadata capabilities transactionally | `src/core/pin-capabilities.js`, `src/ai/circuit-change.js` | `test/ai-circuit-change.test.js` |
+| `VAL-09` | Planned-wire errors name the part that lost its wire, once | `src/physical/validation.js` | `test/wire-plan.test.js` |
 | `INT-03` | Mounted edits rebuild atomically or roll back | `src/editor/interaction-controller.js`, `src/physical/commands.js` | `test/physical-interaction.test.js` |
+| `INT-06` | Deleting a part keeps the shared wires other parts need | `src/physical/wire-plan.js`, `src/physical/commands.js` | `test/wire-plan.test.js` |
+| `INT-07` | The wiring plan follows a part pin the user rewires to another controller pin | `src/physical/wire-plan.js`, `src/physical/commands.js` | `test/wire-plan.test.js` |
 <!-- engine-contract:end -->
 
 ## Known contract drift
@@ -297,6 +303,7 @@ A rule may be changed only with an explicit design decision, updated tests and a
 
 ### Version notes
 
+- **1.5 (2026-12-27).** Added `INT-06`, `INT-07` and `VAL-09` after a review of the "missing some of its planned wires" error: deleting a part used to take other parts' shared 5V and GND wires with it, redrawing a wire onto another valid pin kept the error until Auto Wire ran again, and the error named the first pin in the net instead of the part that lost its wire.
 - **1.4 (2026-12-23).** `CL-10` narrowed after user feedback: Ortho/Free shapes only new hand-drawn wires, automatic routes are always right-angled, and switching leaves every existing wire as it is.
 - **1.3 (2026-12-23).** Circuits in line are left as built (`AW-15`), analog pins carry a digital signal on request (`AW-14`), and `VAL-04` also covers DC motors, display segments and shared I2C pins.
 - **1.2 (2026-12-22).** After user testing, Auto Layout arranges parts plugged into the breadboard instead of only moving the board (`AL-04` rewritten, `AL-09` added). Auto Wire reuses the student's own parts and wires and plugs in the resistors it adds (`AW-11` to `AW-13`, `AL-08` widened). New parts get room (`AL-10`) and automatic wires follow the Ortho/Free switch (`CL-10`).

@@ -98,7 +98,7 @@ The **legacy schema-v2 engine** (`src/store.js`, `src/services/*`, `src/componen
 
 The validation bar runs `validatePhysicalProject` (`src/physical/validation.js`) on every change. Findings come in two groups.
 
-- **Physical checks:** missing footprint, illegal placement, hole collisions, broken or self-looping wires, invalid wire holes, incomplete intended nets, two nets sharing breadboard copper, redundant generated jumpers, no controller, and an empty project.
+- **Physical checks:** missing footprint, illegal placement, hole collisions, broken or self-looping wires, invalid wire holes, incomplete intended nets (a part pin no longer joined to the pin Auto Wire planned, named by the part and reported once), two nets sharing breadboard copper, redundant generated jumpers, no controller, and an empty project.
 - **Electrical checks** (`src/physical/electrical-validation.js`, ported from the legacy engine and extended):
   - shorts: power to ground, tied supply pins of different voltages, an I/O pin wired straight to a supply or to another pin of the same board, and a switch that bridges power and ground when pressed;
   - power: the controller's total current budget, 5 V parts on a 3.3 V supply, a 5 V part's output driving a 3.3 V input, and relay or stepper coils driven straight from a pin;
@@ -106,7 +106,7 @@ The validation bar runs `validatePhysicalProject` (`src/physical/validation.js`)
   - LEDs: no series resistor, reversed polarity, and current too high or too low for the resistor value;
   - wiring completeness: missing or reversed VCC/GND, supply pins that never reach a controller supply, floating signal pins, unconnected parts, and a hint when parts need a breadboard but the scene has none.
 
-The electrical checks read the resolved connectivity graph, so a connection through breadboard strips, rails (including the split rails of the 830-point board) or a part's internal net counts the same as a jumper. Several devices on the board's I2C pins are a legal shared bus, and a resistor sharing a signal pin is not a second device. Controller capabilities, constraints and current limits come from the board pin tables in `src/boards/`; part limits come from catalog metadata (`supplyVoltage`, `i2cAddress`, `switchContacts`, `needsDriver`). Incomplete wiring is reported as warnings or info, never errors, so the AI assistant's one-connection-at-a-time edits are not rejected for being unfinished.
+The electrical checks read the resolved connectivity graph, so a connection through breadboard strips, rails (including the split rails of the 830-point board) or a part's internal net counts the same as a jumper. Several devices on the board's I2C pins are a legal shared bus, and a resistor sharing a signal pin is not a second device. Controller capabilities, constraints and current limits come from the board pin tables in `src/boards/`; part limits come from catalog metadata (`supplyVoltage`, `i2cAddress`, `switchContacts`, `needsDriver`). Incomplete wiring is reported as warnings or info, never errors, so the AI assistant's one-connection-at-a-time edits are not rejected for being unfinished. Deleting a part keeps the shared 5V and GND wires the other parts still need, and when the student rewires a part to another Arduino pin the saved Auto Wire plan follows them (`src/physical/wire-plan.js`, `INT-06`, `INT-07`).
 
 ### AI assistant
 
