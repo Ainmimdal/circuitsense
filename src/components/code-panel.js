@@ -9,7 +9,8 @@ import { compileServerUrl, compileSketch, starterSketch } from '../simulation/co
 import { writeSketch } from '../simulation/sketch-writer.js';
 import { isWholeSketch } from '../ai/message-format.js';
 import { faIcon } from '../utils/fa-icons.js';
-import { confirmDialog } from './app-dialogs.js';
+import { confirmDialog, showToast } from './app-dialogs.js';
+import { reloadAfterFailedLoad } from '../utils/stale-build.js';
 import { logActivity } from '../persistence/activity-log.js';
 
 // The code dock under the canvas: an editor for the Arduino sketch, Run and
@@ -161,9 +162,17 @@ class CodePanel extends LitElement {
 
     async firstUpdated() {
         // The editor is a large library, so it only loads when the code dock is opened.
-        const [{ EditorView, basicSetup }, { cpp }, { HighlightStyle, syntaxHighlighting }, { tags }] = await Promise.all([
-            import('codemirror'), import('@codemirror/lang-cpp'), import('@codemirror/language'), import('@lezer/highlight'),
-        ]);
+        let modules;
+        try {
+            modules = await Promise.all([
+                import('codemirror'), import('@codemirror/lang-cpp'), import('@codemirror/language'), import('@lezer/highlight'),
+            ]);
+        } catch {
+            // This tab is older than the last deploy, so the editor's files are gone from the server.
+            if (this.isConnected) reloadAfterFailedLoad({ notify: showToast });
+            return;
+        }
+        const [{ EditorView, basicSetup }, { cpp }, { HighlightStyle, syntaxHighlighting }, { tags }] = modules;
         if (!this.isConnected) return;
         const colours = HighlightStyle.define([
             { tag: [tags.comment], color: 'var(--text-muted)', fontStyle: 'italic' },

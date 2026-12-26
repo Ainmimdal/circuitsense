@@ -5,6 +5,7 @@ import { accountService } from './persistence/account.js';
 import { projectLibrary } from './persistence/project-library.js';
 import { faIcon } from './utils/fa-icons.js';
 import { confirmDialog, showToast } from './components/app-dialogs.js';
+import { reloadAfterFailedLoad, takeReopenCode } from './utils/stale-build.js';
 import { renderCircuitImage } from './components/circuit-image-export.js';
 import { imageExportFilename } from './core/image-export.js';
 import { getLesson } from './lessons/catalog.js';
@@ -362,6 +363,8 @@ class CircuitApp extends LitElement {
         if (this._header) this._headerObserver.observe(this._header);
         accountService.init().then(this._accountHandler);
         this._refreshCurrentProjectName();
+        // Coming back from a reload into a new build that the code panel asked for.
+        if (takeReopenCode()) this.updateComplete.then(() => { if (!this._codeOpen) this._toggleCode(); });
         const firstVisit = shouldAutoShowTour({
             storage: globalThis.localStorage,
             hash: location.hash,
@@ -771,7 +774,7 @@ class CircuitApp extends LitElement {
         this._codeOpen = !this._codeOpen;
         logActivity(this._codeOpen ? 'code_panel_opened' : 'code_panel_closed');
         // The code panel brings the simulator with it, so it only loads when first opened.
-        if (this._codeOpen) import('./components/code-panel.js');
+        if (this._codeOpen) import('./components/code-panel.js').catch(() => reloadAfterFailedLoad({ notify: showToast }));
         // The canvas gets shorter, so bring the whole circuit back into view.
         if (this._codeOpen) this._fitCircuit();
     }
