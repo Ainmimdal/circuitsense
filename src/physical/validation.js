@@ -4,6 +4,7 @@ import { BreadboardSnapSolver, buildBreadboardHoleStates, HOLE_OCCUPANCY } from 
 import { getFootprintDefinition } from './footprints.js';
 import { ConnectivityResolver } from './connectivity.js';
 import { validateElectrical } from './electrical-validation.js';
+import { isControllerPin } from './wire-plan.js';
 
 export const PHYSICAL_SEVERITY = Object.freeze({ ERROR: 'error', WARNING: 'warning', INFO: 'info' });
 
@@ -104,11 +105,15 @@ export function validatePhysicalProject(project) {
     }
 
     const intent = Array.isArray(project.properties?.netlistIntent) ? project.properties.netlistIntent : [];
+    // Pins an incomplete-net error already names, so the same pin is not reported twice.
+    const coveredPins = new Set();
     if (intent.length) {
         const intentGraph = new Map();
+        const refByKey = new Map();
         const add = ref => {
             const key = connectionRefKey(ref);
             if (!intentGraph.has(key)) intentGraph.set(key, new Set([key]));
+            if (!refByKey.has(key)) refByKey.set(key, ref);
             return key;
         };
         const merge = (a, b) => {
@@ -123,18 +128,23 @@ export function validatePhysicalProject(project) {
         uniqueNets.forEach((refs, index) => refs.forEach(ref => netIdByRef.set(ref, `intent-${index + 1}`)));
 
         for (const refs of uniqueNets) {
-            const members = [...refs];
+            const members = [...refs].map(key => refByKey.get(key));
             if (members.length < 2) continue;
-            const first = intent.find(edge => connectionRefKey(edge.from) === members[0] || connectionRefKey(edge.to) === members[0]);
-            const firstRef = connectionRefKey(first.from) === members[0] ? first.from : first.to;
-            const disconnected = members.slice(1).some(key => {
-                const edge = intent.find(item => connectionRefKey(item.from) === key || connectionRefKey(item.to) === key);
-                const ref = connectionRefKey(edge.from) === key ? edge.from : edge.to;
-                return !connectivity.areConnected(firstRef, ref);
-            });
-            if (disconnected) all.push(issue(`incomplete-net:${[...refs].sort()[0]}`, PHYSICAL_SEVERITY.ERROR,
-                `${describeConnectionRef(project, firstRef)} is missing some of its planned wires. Run Auto Wire or add the missing wires.`,
-                firstRef.type === 'component-pin' ? firstRef.componentId : null, 'circleXmark'));
+            // Measure from the Arduino pin when there is one, and name the part
+            // pins that lost their wire, not the first pin the plan happens to list.
+            const anchor = members.find(ref => isControllerPin(project, ref)) || members[0];
+            const lost = members.filter(ref => ref !== anchor && !connectivity.areConnected(anchor, ref));
+            if (!lost.length) continue;
+            const partPins = lost.filter(ref => !isControllerPin(project, ref));
+            const named = partPins.length ? partPins : lost;
+            const names = named.slice(0, 2).map(ref => describeConnectionRef(project, ref));
+            if (named.length > 2) names.push(`${named.length - 2} more`);
+            const one = named.length === 1;
+            for (const ref of named) if (ref.type === 'component-pin') coveredPins.add(`${ref.componentId}:${ref.pinId}`);
+            const owner = named.find(ref => ref.type === 'component-pin') || (anchor.type === 'component-pin' ? anchor : null);
+            all.push(issue(`incomplete-net:${[...refs].sort()[0]}`, PHYSICAL_SEVERITY.ERROR,
+                `${names.join(' and ')} ${one ? 'is' : 'are'} no longer connected to ${describeConnectionRef(project, anchor)}. Run Auto Wire or reconnect ${one ? 'it' : 'them'}.`,
+                owner?.componentId || null, 'circleXmark', owner && owner !== anchor ? { pinName: owner.pinId } : {}));
         }
 
         const groupNets = new Map();
@@ -165,7 +175,10 @@ export function validatePhysicalProject(project) {
         }
     }
 
-    all.push(...validateElectrical(project, connectivity));
+    all.push(...validateElectrical(project, connectivity).filter(item => {
+        const pin = /^(?:floating-pin|missing-vcc|missing-gnd):(.+)$/.exec(item.id)?.[1];
+        return !pin || !coveredPins.has(pin);
+    }));
 
     const hasController = project.components.some(component => getComponentDef(component.definitionId)?.autoWirePins);
     const needsController = project.components.some(component => getComponentDef(component.definitionId)?.autoWire);

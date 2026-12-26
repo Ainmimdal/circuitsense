@@ -3,6 +3,7 @@ import { normalizeDegrees, rotatePoint } from './geometry.js';
 import { defaultFootprintForComponent, getFootprintDefinition } from './footprints.js';
 import { pinExitDirection } from './routing.js';
 import { moveWireRouteEndpoints, translateWireRoute } from './wire-edit.js';
+import { followHandWiring, removeComponents } from './wire-plan.js';
 import { getComponentDef } from '../component-library.js';
 import { canonicalLedColor, recommendedLedResistorOhms } from '../core/led-resistor.js';
 import { getSurfaceDefinition } from './breadboard.js';
@@ -73,15 +74,7 @@ export function deleteComponentCommand(componentId) {
         wireIds: [],
         apply(project) {
             if (!project.components.some(item => item.id === componentId)) throw new Error(`Unknown component ${componentId}.`);
-            project.components = project.components.filter(item => item.id !== componentId);
-            project.wires = project.wires.filter(wire =>
-                !(wire.from?.type === 'component-pin' && wire.from.componentId === componentId) &&
-                !(wire.to?.type === 'component-pin' && wire.to.componentId === componentId) &&
-                !(wire.properties?.logicalTerminals || []).some(ref => ref.componentId === componentId));
-            if (Array.isArray(project.properties?.netlistIntent)) {
-                project.properties.netlistIntent = project.properties.netlistIntent.filter(edge =>
-                    edge.from?.componentId !== componentId && edge.to?.componentId !== componentId);
-            }
+            removeComponents(project, [componentId]);
         },
     };
 }
@@ -226,20 +219,14 @@ export function moveSelectionCommand({ componentIds = [], wireIds = [], delta, r
 }
 
 export function deleteSelectionCommand({ componentIds = [], wireIds = [] }) {
-    const selectedComponents = new Set(componentIds);
     const selectedWires = new Set(wireIds);
     return {
         type: 'delete-selection',
         wireIds: [],
         apply(project) {
-            project.components = project.components.filter(component => !selectedComponents.has(component.id));
-            project.wires = project.wires.filter(wire => !selectedWires.has(wire.id) &&
-                ![wire.from, wire.to].some(ref => ref?.type === 'component-pin' && selectedComponents.has(ref.componentId)) &&
-                !(wire.properties?.logicalTerminals || []).some(ref => selectedComponents.has(ref.componentId)));
-            if (Array.isArray(project.properties?.netlistIntent)) {
-                project.properties.netlistIntent = project.properties.netlistIntent.filter(edge =>
-                    !selectedComponents.has(edge.from?.componentId) && !selectedComponents.has(edge.to?.componentId));
-            }
+            project.wires = project.wires.filter(wire => !selectedWires.has(wire.id));
+            removeComponents(project, componentIds);
+            if (selectedWires.size) followHandWiring(project);
         },
     };
 }
@@ -322,6 +309,7 @@ export function addWireCommand(wire) {
         apply(project) {
             if (project.wires.some(item => item.id === wire.id)) throw new Error(`Wire ${wire.id} already exists.`);
             project.wires.push(clone(wire));
+            followHandWiring(project);
         },
     };
 }
@@ -346,6 +334,7 @@ export function deleteWireCommand(wireId) {
         wireIds: [],
         apply(project) {
             project.wires = project.wires.filter(item => item.id !== wireId);
+            followHandWiring(project);
         },
     };
 }
