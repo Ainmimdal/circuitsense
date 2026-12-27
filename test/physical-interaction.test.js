@@ -261,3 +261,38 @@ test('Free mode draws a straight wire while Ortho mode bends it at right angles'
         }
     }
 });
+
+test('a part dropped on the lesson outline goes in turned the way the outline shows', async () => {
+    const { getLesson } = await import('../src/lessons/catalog.js');
+    const { buildLessonSteps, lessonStepGhost } = await import('../src/physical/lessons.js');
+    const target = getLesson('button-led').build();
+    const project = structuredClone(target);
+    project.wires = [];
+    project.components = project.components.filter(item => item.definitionId !== 'pushbutton');
+    const drop = outline => {
+        const store = new PhysicalCircuitStore({ load: false, routingWorker: null });
+        store.importProject(structuredClone(project));
+        const controller = new InteractionController(store);
+        controller.outline = outline;
+        const board = store.project.surfaces[0];
+        const button = createComponentInstance({ id: 'mine', definitionId: 'pushbutton', footprintId: defaultFootprintForComponent('pushbutton').id });
+        store.execute(addComponentCommand(button));
+        const point = holeWorldPosition(board, 'F20');
+        controller.beginComponentDrag(button.id);
+        controller.updateComponentDrag(point);
+        controller.commitComponentDrag(point);
+        return store.project.components.find(item => item.id === button.id).placement;
+    };
+    // As it comes off the shelf the button lands turned half round from the lesson's.
+    assert.equal(drop(null).rotation, 270);
+    const step = buildLessonSteps(target).find(item => item.id === 'btn');
+    const ghost = lessonStepGhost(step, target, project).component;
+    const outline = { definitionId: ghost.definitionId, surfaceId: ghost.placement.surfaceId, footprintId: ghost.footprintId,
+        rotation: ghost.placement.rotation, bindings: ghost.placement.bindings };
+    const placed = drop(outline);
+    assert.equal(placed.rotation, 90);
+    assert.deepEqual(placed.bindings, target.components.find(item => item.id === 'btn').placement.bindings);
+    // The outline of another part, or a drop far from it, changes nothing.
+    assert.equal(drop({ ...outline, definitionId: 'led' }).rotation, 270);
+    assert.equal(drop({ ...outline, bindings: { '1.l': 'E4', '1.r': 'F4', '2.l': 'E2', '2.r': 'F2' } }).rotation, 270);
+});

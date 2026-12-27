@@ -1,4 +1,4 @@
-import { getSurfaceDefinition, worldToSurfaceLocal } from '../physical/breadboard.js';
+import { getSurfaceDefinition, holeWorldPosition, worldToSurfaceLocal } from '../physical/breadboard.js';
 import { addWireCommand, mountComponentCommand, moveFreeComponentCommand, moveSurfaceCommand } from '../physical/commands.js';
 import { BreadboardSnapSolver, buildBreadboardHoleStates, HOLE_OCCUPANCY } from '../physical/placement.js';
 import { distance } from '../physical/geometry.js';
@@ -119,6 +119,26 @@ export class InteractionController extends EventTarget {
         this.solver = solver;
         this.hysteresis = hysteresis;
         this.state = { type: 'idle' };
+        // The lesson's outline for the part the student is placing:
+        // { definitionId, surfaceId, footprintId, rotation, bindings }, or null.
+        this.outline = null;
+    }
+
+    // A part dropped on the lesson's outline goes in exactly as the outline
+    // shows it, turned the same way, so the student never has to rotate it.
+    #outlineCandidate(component, surface, worldPoint) {
+        const outline = this.outline;
+        if (!outline || !surface || outline.surfaceId !== surface.id || outline.definitionId !== component?.definitionId) return null;
+        const nearest = Math.min(...Object.values(outline.bindings || {})
+            .map(holeId => holeWorldPosition(surface, holeId)).filter(Boolean).map(point => distance(point, worldPoint)));
+        if (!(nearest <= this.solver.acquisitionRadius)) return null;
+        const footprint = getFootprintDefinition(outline.footprintId || component.footprintId);
+        const candidate = {
+            valid: true, surfaceId: surface.id, footprintId: outline.footprintId || component.footprintId,
+            rotation: outline.rotation, bindings: { ...outline.bindings },
+            anchorHoleId: outline.bindings?.[footprint?.anchorPinId], score: nearest,
+        };
+        return this.solver.validateCandidate(this.store.project, component, candidate) ? candidate : null;
     }
 
     #emit() {
@@ -171,6 +191,7 @@ export class InteractionController extends EventTarget {
                 nextCandidate = { ...previous, score: previousScore };
             }
         }
+        nextCandidate = this.#outlineCandidate(component, surface, worldPoint) || nextCandidate;
 
         this.state = { ...this.state, pointerWorld: { ...worldPoint }, candidate: nextCandidate };
         this.#emit();

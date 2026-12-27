@@ -12,6 +12,7 @@ import {
     lessonStepTitle, lessonSteps,
 } from '../src/physical/lessons.js';
 import { getSurfaceDefinition } from '../src/physical/breadboard.js';
+import { BreadboardSnapSolver } from '../src/physical/placement.js';
 import { validatePhysicalProject } from '../src/physical/validation.js';
 import { getLesson, listLessons } from '../src/lessons/catalog.js';
 import { UAT_STARTER_PROJECTS } from '../src/persistence/uat-starter-projects.js';
@@ -335,4 +336,98 @@ test('breadboard basics asks the student to find a column, the other half and a 
     assert.equal(isLessonStepComplete(column, target, target), false);
     assert.equal(lessonStepGhost(column, target, target), null);
     assert.equal(lessonStepMutation(column, target, target, {}), null);
+});
+
+// A push button as it comes off the parts shelf lands turned half round from
+// the lesson's (rotation 270, not 90) over the same four holes: each side of
+// the switch swaps with the other, which is the same circuit.
+function buttonTurnedRound(lessonId) {
+    const target = getLesson(lessonId).build();
+    const current = structuredClone(target);
+    current.wires = [];
+    const button = current.components.find(component => component.definitionId === 'pushbutton');
+    button.placement = { ...button.placement, rotation: 270, bindings: { '1.l': 'F20', '1.r': 'E20', '2.l': 'F22', '2.r': 'E22' } };
+    return { target, current, steps: buildLessonSteps(target), button };
+}
+
+test('a push button turned half round still completes its step and the lesson', () => {
+    for (const lessonId of ['button-led', 'doorbell']) {
+        const { target, current, steps, button } = buttonTurnedRound(lessonId);
+        assertFootprintFits(current, button);
+        const step = steps.find(item => item.id === button.id);
+        assert.equal(isLessonStepComplete(step, target, current), true, lessonId);
+        assert.equal(lessonStepHint(step, target, current), null, lessonId);
+        // The wires the lesson asks for still land where it says.
+        for (const wire of target.wires) current.wires.push({ ...structuredClone(wire), id: `mine-${wire.id}` });
+        assert.equal(lessonProgress(steps, target, current), steps.length, lessonId);
+    }
+});
+
+test('show me finishes a lesson after the push button went in turned half round', () => {
+    const { target, current, steps } = buttonTurnedRound('button-led');
+    let counter = 0;
+    const ids = { surface: () => `bb-${++counter}`, component: () => `part-${++counter}`, wire: () => `wire-${++counter}` };
+    for (let index = lessonProgress(steps, target, current); index < steps.length; index = lessonProgress(steps, target, current)) {
+        lessonStepMutation(steps[index], target, current, ids)(current);
+        assert.ok(lessonProgress(steps, target, current) > index, `show me finished ${steps[index].id}`);
+    }
+    const errors = validatePhysicalProject(current).all.filter(item => item.severity === 'error');
+    assert.deepEqual(errors.map(item => item.id), []);
+});
+
+test('a free push button wired to the other side still counts, and wires follow it', () => {
+    const target = getLesson('button-led').build();
+    const button = target.components.find(component => component.definitionId === 'pushbutton');
+    const current = structuredClone(target);
+    current.wires = [];
+    const mine = current.components.find(component => component.id === button.id);
+    mine.placement = { type: 'free', position: { x: 150, y: 40 }, rotation: 0 };
+    target.components.find(component => component.id === button.id).placement = structuredClone(mine.placement);
+    target.wires = target.wires.filter(wire => !wire.id.startsWith('w-btn'));
+    target.wires.push(wire('w-btn', componentPinRef('uno', '2'), componentPinRef(button.id, '1.l')));
+    target.wires.push(wire('w-btn-gnd', componentPinRef(button.id, '2.l'), componentPinRef('uno', 'GND.2')));
+    const steps = buildLessonSteps(target);
+    // The student wires pin 2 to the button's other side and ground to the first.
+    current.wires = target.wires.filter(item => !item.id.startsWith('w-btn')).map(item => ({ ...structuredClone(item), id: `mine-${item.id}` }));
+    current.wires.push(wire('a', componentPinRef('uno', '2'), componentPinRef(button.id, '2.r')));
+    assert.equal(lessonProgress(steps, target, current), steps.findIndex(step => step.id === 'w-btn-gnd'));
+    current.wires.push(wire('b', componentPinRef(button.id, '1.r'), componentPinRef('uno', 'GND.2')));
+    assert.equal(lessonProgress(steps, target, current), steps.length);
+});
+
+test('every breadboard part of every lesson counts when dropped on its outline as it comes off the shelf', () => {
+    const solver = new BreadboardSnapSolver();
+    for (const lesson of listLessons()) {
+        const target = lesson.build();
+        const steps = lessonSteps(target, lesson);
+        for (const want of target.components.filter(component => component.placement?.type === 'surface')) {
+            const surface = target.surfaces.find(item => item.id === want.placement.surfaceId);
+            const definition = getSurfaceDefinition(surface);
+            const strips = placement => new Set(Object.values(placement.bindings).map(holeId => definition.getHole(holeId).electricalGroup));
+            const wantStrips = [...strips(want.placement)].sort().join();
+            const step = steps.find(item => item.id === want.id);
+            let landed = 0;
+            // Drop it with the pointer over each of the outline's holes.
+            for (const holeId of Object.values(want.placement.bindings)) {
+                const current = structuredClone(target);
+                current.wires = [];
+                const index = current.components.findIndex(component => component.id === want.id);
+                const fresh = createComponentInstance({ id: want.id, definitionId: want.definitionId,
+                    footprintId: defaultFootprintForComponent(want.definitionId).id, properties: want.properties });
+                current.components[index] = fresh;
+                const candidate = solver.solve({ project: current, component: fresh, pointerWorld: holeWorldPosition(surface, holeId),
+                    surfaceId: surface.id, preferredRotation: fresh.placement.rotation });
+                if (!candidate || [...strips(candidate)].sort().join() !== wantStrips) continue;
+                fresh.footprintId = candidate.footprintId;
+                fresh.placement = { type: 'surface', surfaceId: surface.id, rotation: candidate.rotation, bindings: candidate.bindings };
+                landed += 1;
+                assert.equal(isLessonStepComplete(step, target, current), true,
+                    `${lesson.id} ${want.id} dropped at ${holeId} (rotation ${candidate.rotation})`);
+                for (const wire of target.wires) current.wires.push({ ...structuredClone(wire), id: `mine-${wire.id}` });
+                assert.equal(lessonProgress(steps.filter(item => item.kind !== 'explore'), target, current),
+                    steps.filter(item => item.kind !== 'explore').length, `${lesson.id} ${want.id} wires at ${holeId}`);
+            }
+            assert.ok(landed > 0, `${lesson.id} ${want.id} lands on its outline somewhere`);
+        }
+    }
 });

@@ -553,6 +553,14 @@ class CircuitCanvas extends LitElement {
         this._lessonGhost = null;
         this._lessonGhostHandler = event => {
             this._lessonGhost = event.detail || null;
+            // A part dropped on the outline goes in turned the way the outline shows.
+            const ghost = this._lessonGhost?.kind === 'component' ? this._lessonGhost.component : null;
+            if (this.interaction) {
+                this.interaction.outline = ghost?.placement?.type === 'surface' ? {
+                    definitionId: ghost.definitionId, surfaceId: ghost.placement.surfaceId, footprintId: ghost.footprintId,
+                    rotation: ghost.placement.rotation, bindings: { ...ghost.placement.bindings },
+                } : null;
+            }
             this._renderLessonGhost();
         };
         this._lessonFitHandler = event => {
